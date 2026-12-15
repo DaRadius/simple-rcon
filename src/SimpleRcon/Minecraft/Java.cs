@@ -101,6 +101,8 @@ public static partial class Java
         var info = new ProcessStartInfo(java)
         {
             RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
+            // If Java fails badly it writes a crash report where it runs. Keep those out of the way.
+            WorkingDirectory = System.IO.Path.GetTempPath(),
         };
         foreach (var arg in args) info.ArgumentList.Add(arg);
         try
