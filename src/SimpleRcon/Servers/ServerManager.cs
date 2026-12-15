@@ -17,7 +17,7 @@ public sealed class ServerManager(ServerStore store, ILogger<ServerManager> log)
     {
         if (store.IsNew)
         {
-            // First run: bring in the folders the original Stable SMP console used, if they are here.
+            // First run: bring in servers from these usual folders, if they are here.
             if (OperatingSystem.IsWindows())
             {
                 Import("Live", @"C:\MinecraftServer", 8192);
