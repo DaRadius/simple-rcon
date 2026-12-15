@@ -1,0 +1,12 @@
+bin/
+obj/
+publish/
+TestResults/
+.vs/
+.vscode/
+*.user
+
+# Never commit server folders or panel settings: they hold passwords and player data.
+/data/
+/servers/
+server.properties
