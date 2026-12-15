@@ -1,0 +1,92 @@
+namespace SimpleRcon.Minecraft;
+
+/// <summary>What a server folder says about itself. Always read fresh: these files can change at any time.</summary>
+public sealed class ServerFolder(string path)
+{
+    public string Path { get; } = path;
+
+    public string PropertiesPath => In("server.properties");
+    public string LogPath => In("logs", "latest.log");
+
+    string In(params string[] parts) => System.IO.Path.Combine([Path, .. parts]);
+
+    public sealed record Details(
+        int GamePort, bool RconEnabled, int RconPort, string RconPassword, int? VoicePort, string Level, int MaxPlayers);
+
+    public Details Read()
+    {
+        var p = ServerProperties.Read(PropertiesPath);
+        return new(
+            Number(p, "server-port", 25565),
+            p.GetValueOrDefault("enable-rcon") == "true",
+            Number(p, "rcon.port", 25575),
+            p.GetValueOrDefault("rcon.password", ""),
+            VoicePort(),
+            p.GetValueOrDefault("level-name") is { Length: > 0 } level ? level : "world",
+            Number(p, "max-players", 20));
+    }
+
+    int? VoicePort()
+    {
+        foreach (var kind in new[] { In("plugins", "voicechat"), In("config", "voicechat") })
+        {
+            var voice = ServerProperties.Read(System.IO.Path.Combine(kind, "voicechat-server.properties"));
+            if (voice.TryGetValue("port", out var text) && int.TryParse(text, out var port) && port > 0) return port;
+        }
+        return null;
+    }
+
+    static int Number(Dictionary<string, string> p, string key, int fallback) =>
+        int.TryParse(p.GetValueOrDefault(key), out var value) ? value : fallback;
+
+    /// <summary>The newest server jar, so updating is just dropping a newer Paper jar in.</summary>
+    public string? FindJar()
+    {
+        if (!Directory.Exists(Path)) return null;
+        foreach (var pattern in new[] { "paper*.jar", "purpur*.jar", "folia*.jar", "fabric-server*.jar", "server.jar" })
+        {
+            var newest = new DirectoryInfo(Path).GetFiles(pattern).MaxBy(f => f.LastWriteTimeUtc);
+            if (newest is not null) return newest.FullName;
+        }
+        return null;
+    }
+
+    public bool LooksLikeServer => File.Exists(PropertiesPath) || FindJar() is not null;
+
+    public bool EulaAccepted => ServerProperties.Read(In("eula.txt")).GetValueOrDefault("eula")?.ToLowerInvariant() == "true";
+
+    /// <summary>
+    /// Windows only: the running server keeps session.lock locked, which makes reading it fail.
+    /// It is opened fully shared and never locked here, so this can't get in the way of a server
+    /// that is starting at the same moment.
+    /// </summary>
+    public bool WorldIsLocked(string level)
+    {
+        try
+        {
+            using var file = new FileStream(In(level, "session.lock"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1);
+            file.ReadByte();
+            return false;
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return false; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return true; }
+    }
+
+    /// <summary>True when the folder's start.bat stays off if it finds a stop.flag, instead of looping.</summary>
+    public bool StartScriptUsesStopFlag
+    {
+        get
+        {
+            try { return File.Exists(In("start.bat")) && File.ReadAllText(In("start.bat")).Contains("stop.flag"); }
+            catch (IOException) { return false; }
+        }
+    }
+
+    public string StopFlag => In("stop.flag");
+
+    public void ClearFlags()
+    {
+        File.Delete(In("stop.flag"));
+        File.Delete(In("restart.flag"));
+    }
+}
