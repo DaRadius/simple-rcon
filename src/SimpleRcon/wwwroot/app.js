@@ -1,0 +1,154 @@
+import { $, el, api, run, confirm, setText, stateNames } from './lib.js';
+import { overview } from './overview.js';
+import { consolePage } from './console.js';
+import { settings, addServer } from './settings.js';
+
+const pages = { overview: ['Overview', overview], console: ['Console', consolePage], settings: ['Settings', settings] };
+
+let servers = null;
+let current = null; // { id, name, view } for the open page
+let events = null;
+let streamFor;
+
+const find = id => servers?.find(s => s.id === id);
+const link = (id, page = 'overview') => `#/${id}/${page}`;
+
+// ---------------------------------------------------------------- header, with the controls on every page
+
+const header = (() => {
+  const title = el('h1', { class: 'name' });
+  const dot = el('span', { class: 'dot' });
+  const state = el('span');
+  const post = (button, action) => run(button, () => api(`/servers/${current.id}/${action}`, { method: 'POST' }));
+  const playersWarning = s => s.online ? `${s.online} ${s.online === 1 ? 'player' : 'players'} will be disconnected.` : 'Nobody is online.';
+
+  const start = el('button', { type: 'button', class: 'primary', onclick: () => post(start, 'start').then(refresh) }, 'Start');
+  const restart = el('button', {
+    type: 'button', onclick: async () => {
+      const s = find(current.id);
+      if (await confirm(`Restart ${s.name}?`, `${playersWarning(s)} It usually takes about a minute.`, 'Restart')) post(restart, 'restart').then(refresh);
+    },
+  }, 'Restart');
+  const stop = el('button', {
+    type: 'button', class: 'danger', onclick: async () => {
+      const s = find(current.id);
+      if (await confirm(`Stop ${s.name}?`, `${playersWarning(s)} The world is saved, and the server stays off until you start it.`, 'Stop')) post(stop, 'stop').then(refresh);
+    },
+  }, 'Stop');
+  const force = el('button', {
+    type: 'button', class: 'danger', onclick: async () => {
+      const s = find(current.id);
+      if (await confirm(`Force ${s.name} to stop?`, 'It has not stopped by itself. Anything since the last world save will be lost.', 'Force stop')) post(force, 'force-stop').then(refresh);
+    },
+  }, 'Force stop');
+  const node = [el('div', { class: 'title' }, title, el('div', { class: 'state' }, dot, state)), el('div', { class: 'buttons' }, start, restart, stop, force)];
+
+  function refresh() { const s = current && find(current.id); if (s) update(s); }
+  function update(s) {
+    setText(title, s.name);
+    dot.className = `dot ${s.state}`;
+    setText(state, stateNames[s.state]);
+    start.hidden = s.state !== 'stopped';
+    restart.hidden = stop.hidden = s.state === 'stopped';
+    restart.disabled = stop.disabled = s.state !== 'running';
+    force.hidden = !s.canForceStop;
+    const problem = !s.folderExists ? `The server folder was not found: ${s.folder}` : s.problem ?? s.rconProblem;
+    $('problem').hidden = !problem;
+    setText($('problem'), problem ?? '');
+  }
+  return { node, update };
+})();
+
+// ---------------------------------------------------------------- sidebar
+
+const switcher = $('switch');
+const switchList = $('switch-list');
+
+function openSwitcher(open) {
+  switchList.hidden = !open;
+  switcher.setAttribute('aria-expanded', String(open));
+}
+switcher.addEventListener('click', () => openSwitcher(switchList.hidden));
+document.addEventListener('click', e => { if (!e.target.closest('.switcher')) openSwitcher(false); });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !switchList.hidden) { openSwitcher(false); switcher.focus(); }
+});
+
+let drawnSidebar = '';
+function drawSidebar() {
+  const key = JSON.stringify([current?.id, current?.name, servers.map(s => [s.id, s.name, s.state])]);
+  if (key === drawnSidebar) return;
+  drawnSidebar = key;
+  const s = find(current?.id);
+  const dot = server => el('span', { class: `dot ${server.state}`, role: 'img', 'aria-label': stateNames[server.state] });
+  switcher.replaceChildren(...(s ? [dot(s), el('span', { class: 'name' }, s.name)] : [el('span', {}, 'Choose a server')]));
+  switchList.replaceChildren(
+    ...servers.map(server => el('a', { href: link(server.id, s ? current.name : 'overview') }, dot(server), el('span', { class: 'name' }, server.name))),
+    el('a', { href: '#/add', class: 'add' }, '+ Add server'));
+  $('nav').replaceChildren(...(s ? Object.entries(pages).map(([name, [label]]) =>
+    el('a', { href: link(s.id, name), 'aria-current': name === current.name ? 'page' : null }, label)) : []));
+}
+
+// ---------------------------------------------------------------- pages
+
+function show() {
+  if (!servers) return;
+  const [, id, name] = location.hash.split('/');
+  const s = find(id);
+  if (!s && id !== 'add') {
+    let last = null;
+    try { last = localStorage.getItem('server'); } catch { /* Not essential. */ }
+    const next = find(last) ?? servers[0];
+    location.replace(next ? link(next.id) : '#/add');
+    return;
+  }
+  openSwitcher(false);
+  const page = s ? (pages[name] ? name : 'overview') : 'add';
+  if (current?.id === id && current.name === page) return;
+
+  current?.view.close?.();
+  const view = s
+    ? pages[page][1](s, { reload: () => { servers = servers.filter(x => x.id !== s.id); location.hash = ''; show(); } })
+    : addServer({ open: added => { servers = [...servers, added]; location.hash = link(added.id); } });
+  current = { id, name: page, view };
+  $('page').replaceChildren(...view.node);
+  $('header').replaceChildren(...(s ? header.node : []));
+  document.title = s ? `${s.name} – ${pages[page][0]}` : 'Add a server';
+  if (s) { try { localStorage.setItem('server', s.id); } catch { /* Not essential. */ } }
+  else $('problem').hidden = true;
+  update();
+  listen(s && page === 'console' ? s.id : '');
+}
+
+function update() {
+  drawSidebar();
+  const s = find(current.id);
+  if (!s) return;
+  header.update(s);
+  current.view.update(s);
+}
+
+// ---------------------------------------------------------------- live updates
+
+function listen(id) {
+  if (events && streamFor === id && events.readyState !== EventSource.CLOSED && !id) return;
+  events?.close();
+  streamFor = id;
+  const source = events = new EventSource('/api/events' + (id ? `?server=${encodeURIComponent(id)}` : ''));
+  source.addEventListener('open', () => { $('offline').hidden = true; });
+  source.addEventListener('error', () => {
+    $('offline').hidden = false;
+    if (source.readyState === EventSource.CLOSED) setTimeout(() => { if (events === source) { events = null; listen(id); } }, 2000);
+  });
+  source.addEventListener('status', e => {
+    const first = servers === null;
+    servers = JSON.parse(e.data);
+    if (first || (current && current.id !== 'add' && !find(current.id))) show();
+    if (current) update();
+  });
+  source.addEventListener('log', e => current?.view.onLog?.(JSON.parse(e.data)));
+}
+
+window.addEventListener('hashchange', show);
+api('/about').then(about => setText($('version'), `Version ${about.version}`)).catch(() => {});
+listen('');

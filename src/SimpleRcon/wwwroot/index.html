@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Simple RCON</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand"><img src="/icon.svg" alt="" width="28" height="28"><span>Simple RCON</span></div>
+    <div class="switcher">
+      <button id="switch" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="switch-list"></button>
+      <div id="switch-list" class="switch-list" hidden></div>
+    </div>
+    <nav id="nav" aria-label="Server pages"></nav>
+    <p id="version" class="version"></p>
+  </aside>
+  <main>
+    <p id="offline" class="notice bad" role="alert" hidden>The panel is not responding. Check that the Simple RCON window is still open. This page reconnects by itself.</p>
+    <header id="header"></header>
+    <p id="problem" class="notice bad" role="status" hidden></p>
+    <div id="page"></div>
+  </main>
+  <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+  <dialog id="confirm" aria-labelledby="confirm-title">
+    <h2 id="confirm-title"></h2>
+    <p id="confirm-text"></p>
+    <div class="buttons"><button type="button" id="confirm-no">Cancel</button><button type="button" id="confirm-yes" class="danger"></button></div>
+  </dialog>
+</body>
+</html>
