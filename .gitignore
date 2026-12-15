@@ -10,3 +10,6 @@ TestResults/
 /data/
 /servers/
 server.properties
+
+# Java crash reports
+hs_err_pid*.log
