@@ -19,8 +19,8 @@ Plugins by drag and drop, a file editor, backups, schedules, player and scene to
 
 ## Getting started
 
-1. Open the newest successful run on the [Actions page](../../actions) and download **SimpleRCON-windows**. You need to be signed in to GitHub. Tagged versions will appear under [Releases](../../releases).
-2. Unzip it and run `SimpleRCON.exe`. It isn't signed, so Windows may warn you the first time.
+1. Download `SimpleRCON.exe` from the [Releases page](../../releases).
+2. Put it in its own folder and run it. It isn't signed, so Windows may say the publisher is unknown. Choose **More info**, then **Run anyway**.
 3. Choose **Add server** and paste the path of your server folder.
 
 You need the Java version your server asks for (Java 25 for Paper 26.x). Nothing else has to be installed.
