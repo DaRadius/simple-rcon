@@ -119,9 +119,14 @@ try {
   });
 
   await step('the log is live and sorted into kinds', async () => {
-    const lines = await logLines(a);
+    // The panel reads the log four times a second, so the newest lines can be a moment behind the status.
+    const lines = await until('the whole log', async () => {
+      const lines = await logLines(a);
+      return lines.some(l => l.text.includes('Done (')) && lines;
+    }, 5);
     const kind = text => lines.find(l => l.text.includes(text))?.kind;
     assert.equal(kind('This is a warning'), 'warn');
+    assert.equal(lines.filter(l => l.text.includes('This is a warning')).length, 1, 'no line is lost or repeated');
     assert.equal(kind('Plugin.java:1'), 'error');
     assert.equal(kind('hello é☃'), 'chat');
     assert.equal(kind('joined the game'), 'join');
