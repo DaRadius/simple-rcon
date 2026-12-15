@@ -1,0 +1,97 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using SimpleRcon.Servers;
+
+namespace SimpleRcon.Web;
+
+public static class Api
+{
+    public sealed record AddRequest(string Name, string Folder, int MemoryMb);
+    public sealed record ChangeRequest(string Name, int MemoryMb, string? JavaPath, bool AutoStart, bool RestartAfterCrash);
+    public sealed record CommandRequest(string Command);
+
+    public static void ConfigureJson(JsonSerializerOptions json) =>
+        json.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
+
+    public static void Map(WebApplication app, JsonSerializerOptions json)
+    {
+        var api = app.MapGroup("/api");
+        api.MapGet("/about", () => new { name = "Simple RCON", version = AppInfo.Version });
+
+        var servers = api.MapGroup("/servers");
+        servers.MapGet("", (ServerManager m) => m.All.Select(s => s.Status()));
+        servers.MapPost("", (ServerManager m, AddRequest r) => m.Add(r.Name ?? "", r.Folder ?? "", r.MemoryMb).Status());
+        servers.MapPut("/{id}", (ServerManager m, string id, ChangeRequest r) =>
+        {
+            m.Change(id, r.Name ?? "", r.MemoryMb, r.JavaPath, r.AutoStart, r.RestartAfterCrash);
+            return m.Get(id).Status();
+        });
+        servers.MapDelete("/{id}", async (ServerManager m, string id) => { await m.RemoveAsync(id); return Results.NoContent(); });
+
+        servers.MapPost("/{id}/start", async (ServerManager m, string id) => { await m.Get(id).StartAsync(); return Results.NoContent(); });
+        servers.MapPost("/{id}/stop", async (ServerManager m, string id) => { await m.Get(id).StopAsync(); return Results.NoContent(); });
+        servers.MapPost("/{id}/restart", async (ServerManager m, string id) => { await m.Get(id).RestartAsync(); return Results.NoContent(); });
+        servers.MapPost("/{id}/force-stop", (ServerManager m, string id) => { m.Get(id).ForceStop(); return Results.NoContent(); });
+        servers.MapPost("/{id}/set-up-rcon", (ServerManager m, string id) => { m.SetUpRcon(id); return Results.NoContent(); });
+        servers.MapPost("/{id}/command", async (ServerManager m, string id, CommandRequest r) =>
+            new { reply = await m.Get(id).CommandAsync(r.Command ?? "") });
+        servers.MapGet("/{id}/history", (ServerManager m, string id) => m.Get(id).History());
+
+        api.MapGet("/events", (ServerManager m, HttpContext c, IHostApplicationLifetime life, string? server) => StreamAsync(m, c, life, server, json));
+    }
+
+    /// <summary>
+    /// One stream per open page: "status" for every server, and "log" for the one being looked at.
+    /// If the connection drops, the browser reconnects and carries on from the last line it had.
+    /// </summary>
+    static async Task StreamAsync(ServerManager manager, HttpContext context, IHostApplicationLifetime life, string? id, JsonSerializerOptions json)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, life.ApplicationStopping);
+        var ct = cts.Token;
+        context.Response.ContentType = "text/event-stream";
+        context.Response.Headers.CacheControl = "no-store";
+
+        var server = manager.All.FirstOrDefault(s => s.Config.Id == id);
+        long seen = 0;
+        var fresh = true;
+        if (server is not null && context.Request.Headers["Last-Event-ID"].ToString().Split(':') is [var epoch, var last]
+            && epoch == server.Log.Epoch && long.TryParse(last, out var seq))
+            (seen, fresh) = (seq, false);
+
+        var previous = "";
+        var lastWrite = Environment.TickCount64;
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                var status = JsonSerializer.Serialize(manager.All.Select(s => s.Status()), json);
+                var wrote = false;
+                if (status != previous)
+                {
+                    await context.Response.WriteAsync($"event: status\ndata: {status}\n\n", ct);
+                    (previous, wrote) = (status, true);
+                }
+                if (server is not null && (fresh || server.Log.After(seen) is { Count: > 0 }))
+                {
+                    var lines = server.Log.After(seen);
+                    if (lines.Count > 0) seen = lines[^1].Seq;
+                    var data = JsonSerializer.Serialize(new { reset = fresh, lines }, json);
+                    await context.Response.WriteAsync($"id: {server.Log.Epoch}:{seen}\nevent: log\ndata: {data}\n\n", ct);
+                    (fresh, wrote) = (false, true);
+                }
+                if (!wrote && Environment.TickCount64 - lastWrite > 15000)
+                {
+                    await context.Response.WriteAsync(": still here\n\n", ct);
+                    wrote = true;
+                }
+                if (wrote)
+                {
+                    await context.Response.Body.FlushAsync(ct);
+                    lastWrite = Environment.TickCount64;
+                }
+                await Task.Delay(250, ct);
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+}
