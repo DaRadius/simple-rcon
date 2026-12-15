@@ -1,2 +1,70 @@
-# simple-rcon
-A simple and easy to use RCON, mainly built for Minecraft
+# Simple RCON
+
+A simple and easy to use control panel for Minecraft servers you host on your own PC.
+It is one `.exe`. Double-click it and the panel opens in your browser.
+
+> Early version. It runs on Windows, is built for Paper servers, and is only reachable from the PC it runs on.
+
+## What it does now
+
+- **Several servers in one place.** Switch between them from the sidebar and see which are running.
+- **Start, stop and restart**, with no server window left open. Servers keep running when you close the panel, and the panel finds them again when you reopen it. It also finds servers you started another way, such as with `start.bat`.
+- **Live console** with colours for warnings, errors and chat, filters, search, and command history (Up and Down).
+- **Overview** with players, CPU, memory, ports, and an hour of TPS.
+- **Crash restarts**, unless the server fails within its first minute.
+
+## Planned
+
+Plugins by drag and drop, a file editor, backups, schedules, player and scene tools, creating and copying servers, and accounts for trusted friends.
+
+## Getting started
+
+1. Open the newest successful run on the [Actions page](../../actions) and download **SimpleRCON-windows**. You need to be signed in to GitHub. Tagged versions will appear under [Releases](../../releases).
+2. Unzip it and run `SimpleRCON.exe`. It isn't signed, so Windows may warn you the first time.
+3. Choose **Add server** and paste the path of your server folder.
+
+You need the Java version your server asks for (Java 25 for Paper 26.x). Nothing else has to be installed.
+
+The panel controls servers through RCON. If it is off, choose **Set up RCON** in the server's settings, which turns it on with a random password.
+
+**Never forward the panel's port or the RCON port on your router.** RCON is not encrypted, and the panel has no accounts yet.
+
+### Options
+
+| Option | Meaning |
+| --- | --- |
+| `--port 8080` | Port for the panel. The next free one is used if it is taken. |
+| `--data <folder>` | Where the panel keeps its list of servers. The default is `%APPDATA%\SimpleRCON`. |
+| `--no-browser` | Don't open the browser. |
+
+## How it works
+
+ASP.NET Core (.NET 10) with a plain JavaScript front end built into the program.
+
+| Folder | Contents |
+| --- | --- |
+| `src/SimpleRcon/Minecraft` | RCON client, log reader, `server.properties`, finding Java |
+| `src/SimpleRcon/Servers` | Starting, stopping and watching server processes |
+| `src/SimpleRcon/Web` | The API, the live event stream, and the check that only this PC can connect |
+| `src/SimpleRcon/wwwroot` | The pages |
+| `tests` | Unit tests, and a smoke test that runs the finished program against a stand-in server |
+
+Some choices worth knowing about:
+
+- The console reads `logs/latest.log` instead of the server's output, so a server doesn't depend on the panel staying open.
+- Ports and the RCON password are read from the server's own files and never copied into the panel's settings.
+- Requests are checked for where they come from, because any website open in your browser can try to reach `localhost`.
+
+## Building it yourself
+
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download). The smoke test also needs Node 20+ and a JDK.
+
+```
+dotnet test
+dotnet publish src/SimpleRcon -c Release -r win-x64 -o publish
+node tests/smoke/smoke.mjs publish/SimpleRCON.exe
+```
+
+## Licence
+
+[MIT](LICENSE). Not affiliated with Mojang or Microsoft.
