@@ -14,6 +14,14 @@ public class ParsingTests
         Assert.Equal((online, max, names), (list.Online, list.Max, string.Join('|', list.Names)));
     }
 
+    [Theory]
+    [InlineData("\\u00A7", "§")]
+    [InlineData("Hello \\u00A7c\\u2603", "Hello §c☃")]
+    [InlineData("\\u00A", "u00A")] // Cut off: kept as it is, not an error.
+    [InlineData("end\\", "end\\")]
+    public void Reads_escaped_characters(string value, string expected) =>
+        Assert.Equal(expected, ServerProperties.Parse($"motd={value}\r\n")["motd"]);
+
     [Fact]
     public void Reads_tps()
     {

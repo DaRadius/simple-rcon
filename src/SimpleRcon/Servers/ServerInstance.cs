@@ -14,7 +14,8 @@ public sealed record ServerStatus(
     int MemoryMb, string? JavaPath, bool AutoStart, bool RestartAfterCrash,
     bool RconEnabled, bool RconConnected, string? RconProblem,
     int Online, int MaxPlayers, string[] Players,
-    double[]? Tps, double? Cpu, long? Memory, DateTime? StartedUtc, bool CanForceStop);
+    double[]? Tps, double? Cpu, long? Memory, DateTime? StartedUtc, bool CanForceStop,
+    string AddonKind, int WaitingForRestart);
 
 /// <summary>Looks after one server: starts and stops it, follows its log, and talks to it over RCON.</summary>
 public sealed class ServerInstance
@@ -51,12 +52,15 @@ public sealed class ServerInstance
     long? _memory;
     double[]? _tps;
     PlayerList? _players;
+    AddonFolder _addons;
+    readonly HashSet<string> _addedWhileRunning = new(StringComparer.OrdinalIgnoreCase);
 
     public ServerInstance(ServerConfig config, ServerStore store, ILogger log, Func<int, bool> ownedByAnother)
     {
         (_config, _store, _log, _ownedByAnother) = (config, store, log, ownedByAnother);
         _folder = new(config.Folder);
         _details = ReadDetails();
+        _addons = new(config.Folder, AddonKind);
         Log = new(_folder.LogPath);
         Log.Poll();
     }
@@ -79,7 +83,68 @@ public sealed class ServerInstance
         _details.RconEnabled && _details.RconPassword.Length > 0, _rcon.Connected, _rconProblem,
         _players?.Online ?? 0, _players?.Max ?? _details.MaxPlayers, _players?.Names ?? [],
         _tps, _cpu, _memory, _startedUtc,
-        _alive && _process is not null && _stopAsked && DateTime.UtcNow - _stopAskedUtc > ForceStopAfter);
+        _alive && _process is not null && _stopAsked && DateTime.UtcNow - _stopAskedUtc > ForceStopAfter,
+        AddonKind, Addons.Changes.Length + WaitingNew);
+
+    // ------------------------------------------------------------------ plugins and mods
+
+    string AddonKind => _jar is not null && Path.GetFileName(_jar).StartsWith("fabric", StringComparison.OrdinalIgnoreCase) ? "mods" : "plugins";
+
+    AddonFolder Addons => _addons.Kind == AddonKind ? _addons : _addons = new(_config.Folder, AddonKind);
+
+    int WaitingNew { get { lock (_addedWhileRunning) return _addedWhileRunning.Count; } }
+
+    bool IsAlive()
+    {
+        CheckAlive(searchNow: true);
+        return _alive;
+    }
+
+    public object ListAddons()
+    {
+        string[] added;
+        lock (_addedWhileRunning) added = [.. _addedWhileRunning];
+        return new { kind = AddonKind, running = IsAlive(), installed = Addons.Installed(), old = Addons.Old(), changes = Addons.Changes, added };
+    }
+
+    public async Task<InstallResult> InstallAddonAsync(Stream content, string fileName, CancellationToken ct)
+    {
+        var upload = Addons.NewUpload();
+        try
+        {
+            await using (var file = File.Create(upload)) await content.CopyToAsync(file, ct);
+            return Installed(InUse(fileName, running => Addons.Install(upload, fileName, running)));
+        }
+        finally { File.Delete(upload); }
+    }
+
+    public InstallResult RestoreAddon(string fileName) => Installed(InUse(fileName, running => Addons.Restore(fileName, running)));
+
+    InstallResult Installed(InstallResult result)
+    {
+        if (_alive && !result.Waiting) lock (_addedWhileRunning) _addedWhileRunning.Add(result.Name);
+        return result;
+    }
+
+    public bool RemoveAddon(string fileName) => InUse(fileName, running => Addons.Remove(fileName, running));
+
+    public void CancelAddonChange(string id) => Addons.Cancel(id);
+
+    T InUse<T>(string fileName, Func<bool, T> action)
+    {
+        try { return action(IsAlive()); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new UserError($"{fileName} could not be changed, because another program is using it or the folder can't be written to. Nothing was changed.");
+        }
+    }
+
+    void ApplyAddonChanges(bool report)
+    {
+        if (Addons.Changes.Length == 0) return;
+        foreach (var (ok, text) in Addons.Apply())
+            if (ok || report) Log.Add(ok ? "command" : "warn", text);
+    }
 
     public Sample[] History() { lock (_historyLock) return [.. _history]; }
 
@@ -116,6 +181,7 @@ public sealed class ServerInstance
         var java = await Java.FindAsync(_config.JavaPath, Java.NeededBy(jar));
         _folder.ClearFlags();
         _problem = null;
+        ApplyAddonChanges(report: true);
         Log.Poll();
         Log.Add("command", $"Starting {Path.GetFileName(jar)} with Java {java.Version} and {_config.MemoryMb} MB of memory");
 
@@ -278,6 +344,8 @@ public sealed class ServerInstance
     public async Task TickAsync()
     {
         CheckAlive();
+        // Also here, so the changes are in place if something other than the panel starts the server next.
+        if (!_alive) ApplyAddonChanges(report: false);
         if (DateTime.UtcNow < _nextStats) return;
         _nextStats = DateTime.UtcNow + StatsEvery;
         Refresh();
@@ -374,6 +442,7 @@ public sealed class ServerInstance
         _process = null;
         _startedUtc = null;
         _alive = _ready = _stopAsked = _startedHere = false;
+        lock (_addedWhileRunning) _addedWhileRunning.Clear();
         (_cpu, _memory, _tps, _players, _rconProblem) = (null, null, null, null, null);
         _ = _rcon.DisconnectAsync();
     }

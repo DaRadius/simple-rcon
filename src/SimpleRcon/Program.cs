@@ -58,7 +58,7 @@ app.Use(async (context, next) =>
     catch (UserError e) when (!context.Response.HasStarted)
     {
         context.Response.StatusCode = 400;
-        await context.Response.WriteAsJsonAsync(new { error = e.Message });
+        await context.Response.WriteAsJsonAsync(new { error = e.Message, code = e.Code });
     }
     catch (BadHttpRequestException e) when (!context.Response.HasStarted)
     {
