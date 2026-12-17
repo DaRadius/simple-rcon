@@ -79,7 +79,7 @@ export function duration(ms) {
   return minutes ? `${mins}m` : 'Less than a minute';
 }
 
-export const stateNames = { stopped: 'Stopped', starting: 'Starting', running: 'Running', stopping: 'Stopping' };
+export const stateNames = { stopped: 'Offline', starting: 'Starting', running: 'Online', stopping: 'Stopping' };
 
 export function size(bytes) {
   if (bytes < 1024) return `${bytes} bytes`;
