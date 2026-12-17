@@ -1,6 +1,7 @@
 import { $, el, api, run, confirm, setText, stateNames } from './lib.js';
 import { overview } from './overview.js';
 import { consolePage } from './console.js';
+import { files } from './files.js';
 import { plugins } from './plugins.js';
 import { settings, addServer } from './settings.js';
 
@@ -8,11 +9,12 @@ const pages = {
   overview: [() => 'Overview', overview],
   console: [() => 'Console', consolePage],
   plugins: [s => (s.addonKind === 'mods' ? 'Mods' : 'Plugins'), plugins],
+  files: [() => 'Files', files],
   settings: [() => 'Settings', settings],
 };
 
 let servers = null;
-let current = null; // { id, name, view } for the open page
+let current = null; // { id, name, path, hash, view } for the open page
 let events = null;
 let streamFor;
 
@@ -100,7 +102,9 @@ function drawSidebar() {
 
 function show() {
   if (!servers) return;
-  const [, id, name] = location.hash.split('/');
+  const [, id, name, rest] = location.hash.split('/');
+  const unsaved = location.hash !== current?.hash && current?.view.unsaved?.();
+  if (unsaved) { leave(unsaved); return; }
   const s = find(id);
   if (!s && id !== 'add') {
     let last = null;
@@ -111,13 +115,19 @@ function show() {
   }
   openSwitcher(false);
   const page = s ? (pages[name] ? name : 'overview') : 'add';
-  if (current?.id === id && current.name === page) return;
+  let path = '';
+  try { path = decodeURIComponent(rest ?? ''); } catch { /* A damaged link opens the top folder. */ }
+  if (current?.id === id && current.name === page) {
+    if (current.path !== path) current.view.go?.(path);
+    Object.assign(current, { path, hash: location.hash });
+    return;
+  }
 
   current?.view.close?.();
   const view = s
-    ? pages[page][1](s, { reload: () => { servers = servers.filter(x => x.id !== s.id); location.hash = ''; show(); } })
+    ? pages[page][1](s, { path, reload: () => { servers = servers.filter(x => x.id !== s.id); location.hash = ''; show(); } })
     : addServer({ open: added => { servers = [...servers, added]; location.hash = link(added.id); } });
-  current = { id, name: page, view };
+  current = { id, name: page, path, hash: location.hash, view };
   $('page').replaceChildren(...view.node);
   $('header').replaceChildren(...(s ? header.node : []));
   document.title = s ? `${s.name} – ${pages[page][0](s)}` : 'Add a server';
@@ -126,6 +136,18 @@ function show() {
   update();
   listen(s && page === 'console' ? s.id : '');
 }
+
+/** Stays on the page until the person decides what happens to their changes. */
+async function leave(name) {
+  const next = location.hash;
+  history.replaceState(null, '', current.hash);
+  if (!await confirm('Leave without saving?', `Your changes to ${name} will be lost.`, 'Leave without saving')) return;
+  current.hash = next;
+  current.view.unsaved = null;
+  current.path = null;
+  if (location.hash === next) show(); else location.hash = next;
+}
+window.addEventListener('beforeunload', e => { if (current?.view.unsaved?.()) e.preventDefault(); });
 
 function update() {
   drawSidebar();
