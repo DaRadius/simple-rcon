@@ -10,6 +10,7 @@ public static class Api
     public sealed record AddRequest(string Name, string Folder, int MemoryMb);
     public sealed record ChangeRequest(string Name, int MemoryMb, string? JavaPath, bool AutoStart, bool RestartAfterCrash);
     public sealed record CommandRequest(string Command);
+    public sealed record SaveRequest(string Text, string? Version, bool Overwrite);
 
     public static void ConfigureJson(JsonSerializerOptions json) =>
         json.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
@@ -49,10 +50,27 @@ public static class Api
             return Results.NoContent();
         });
 
+        servers.MapGet("/{id}/files", (ServerManager m, string id, string? path) => m.Get(id).Files.Open(path ?? ""));
+        servers.MapPut("/{id}/files", (ServerManager m, string id, string path, SaveRequest r) =>
+            new { warning = m.Get(id).Files.Save(path, r.Text ?? "", r.Version, r.Overwrite) });
+        servers.MapPost("/{id}/files", async (ServerManager m, HttpContext c, string id, string? folder, string name, bool? replace) =>
+        {
+            await m.Get(id).Files.UploadAsync(folder ?? "", name, Upload(c, MaxFileBytes), replace ?? false, c.RequestAborted);
+            return Results.NoContent();
+        });
+        servers.MapGet("/{id}/files/download", (ServerManager m, string id, string path) =>
+        {
+            var (content, name) = m.Get(id).Files.Download(path);
+            return Results.File(content, "application/octet-stream", name);
+        });
+        servers.MapGet("/{id}/files/versions", (ServerManager m, string id, string path) => m.Get(id).Files.CopiesOf(path));
+        servers.MapGet("/{id}/files/version", (ServerManager m, string id, string path, string version) =>
+            new { text = m.Get(id).Files.ReadCopy(path, version) });
+
         api.MapGet("/events", (ServerManager m, HttpContext c, IHostApplicationLifetime life, string? server) => StreamAsync(m, c, life, server, json));
     }
 
-    const long MaxPluginBytes = 512L << 20;
+    const long MaxPluginBytes = 512L << 20, MaxFileBytes = 8L << 30;
 
     /// <summary>The request body, with a bigger limit than other requests get.</summary>
     static Stream Upload(HttpContext context, long maxBytes)

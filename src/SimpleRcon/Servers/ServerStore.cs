@@ -12,10 +12,12 @@ public sealed class ServerStore
     List<ServerConfig> _servers;
 
     public bool IsNew { get; }
+    public string DataFolder { get; }
 
     public ServerStore(string dataFolder)
     {
         Directory.CreateDirectory(dataFolder);
+        DataFolder = dataFolder;
         _path = Path.Combine(dataFolder, "servers.json");
         IsNew = !File.Exists(_path);
         _servers = IsNew ? [] : JsonSerializer.Deserialize<List<ServerConfig>>(File.ReadAllText(_path), Json) ?? [];

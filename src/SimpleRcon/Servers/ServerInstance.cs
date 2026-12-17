@@ -61,12 +61,14 @@ public sealed class ServerInstance
         _folder = new(config.Folder);
         _details = ReadDetails();
         _addons = new(config.Folder, AddonKind);
+        Files = new(config.Folder, Path.Combine(store.DataFolder, "earlier-versions", config.Id));
         Log = new(_folder.LogPath);
         Log.Poll();
     }
 
     public ServerConfig Config => _config;
     public LogTail Log { get; }
+    public ServerFiles Files { get; }
     public int? Pid => _process?.Id;
 
     public ServerState State =>
