@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.2.1
+
+- After a restart, the panel tells you what changed, such as "Updated PlayerKits2 from 1.24.2 to 1.25.1". The Plugins page keeps showing it until the next start.
+- It also checks the server's log, and tells you if a new or updated plugin did not start.
+- Fixed: on a slow PC, setting too much memory gave a vague message instead of the real reason.
+
+To update, close the panel's black window, replace `SimpleRCON.exe` with the one below, and open it again. Your servers and settings stay as they are.
+
 ## v0.2.0
 
 Manage plugins and files from the panel, and see when your world was saved.
