@@ -274,7 +274,10 @@ try {
   await step('too much memory is explained', async () => {
     const change = { name: 'Staging', javaPath: '', autoStart: false, restartAfterCrash: true };
     await ok(`/servers/${b}`, 'PUT', { ...change, memoryMb: 262144 });
-    assert.match((await call(`/servers/${b}/start`, 'POST')).data.error, /could not start with 262144 MB/);
+    // Java can take a while to give up on a slow PC, so the reason comes with the answer or soon after.
+    await call(`/servers/${b}/start`, 'POST');
+    await until('the reason', async () => /could not start with 262144 MB/.test((await status(b)).problem));
+    assert.equal((await status(b)).state, 'stopped');
     await ok(`/servers/${b}`, 'PUT', { ...change, memoryMb: 512 });
   });
 

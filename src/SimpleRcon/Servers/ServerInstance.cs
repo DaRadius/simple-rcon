@@ -41,6 +41,8 @@ public sealed class ServerInstance
 
     Process? _process;
     bool _startedHere;
+    string _java = "java";
+    Task<string?>? _failedStart; // Shared, because a failed start is noticed in two places.
     DateTime? _startedUtc;
     DateTime? _savedUtc; // The last save the panel knows of. The server doesn't mention its automatic ones.
     bool _alive, _ready, _stopAsked, _forced;
@@ -200,6 +202,7 @@ public sealed class ServerInstance
         Log.Poll();
         Log.Add("command", $"Starting {Path.GetFileName(jar)} with Java {java.Version} and {_config.MemoryMb} MB of memory");
 
+        (_java, _failedStart) = (java.Path, null);
         var process = Launch(java.Path, [.. Java.Flags(_config.MemoryMb), "-jar", Path.GetFileName(jar), "--nogui"]);
         Track(process, startedHere: true);
         Update(_config with { Pid = process.Id, PidStartedUtc = _startedUtc });
@@ -208,12 +211,25 @@ public sealed class ServerInstance
         using var early = new CancellationTokenSource(TimeSpan.FromSeconds(2));
         try { await process.WaitForExitAsync(early.Token); }
         catch (OperationCanceledException) { return; }
-        var (code, output) = await Java.RunAsync(java.Path, [.. Java.Flags(_config.MemoryMb), "-version"]);
-        if (code == 0) return; // Java itself is fine, so the server log has the reason.
-        Forget();
-        _problem = $"Java could not start with {_config.MemoryMb} MB of memory. Lower the memory in Settings, or close other programs.";
-        Log.Add("error", output);
-        throw new UserError(_problem);
+        CheckAlive();
+        if (await ExplainFailedStartAsync() is { } reason) throw new UserError(reason);
+    }
+
+    /// <summary>
+    /// For a server that stopped before it was ready. Java itself may be what failed, which the server's
+    /// log can't show, so try Java alone with the same settings. Returns null if Java is fine.
+    /// </summary>
+    Task<string?> ExplainFailedStartAsync()
+    {
+        lock (_historyLock) return _failedStart ??= Explain(_java, _config.MemoryMb);
+
+        async Task<string?> Explain(string java, int memoryMb)
+        {
+            var (code, output) = await Java.RunAsync(java, [.. Java.Flags(memoryMb), "-version"]);
+            if (code == 0) return null;
+            Log.Add("error", output);
+            return _problem = $"Java could not start with {memoryMb} MB of memory. Lower the memory in Settings, or close other programs.";
+        }
     }
 
     Process Launch(string java, string[] args)
@@ -451,6 +467,7 @@ public sealed class ServerInstance
         if (!_config.RestartAfterCrash || ran < TimeSpan.FromSeconds(60))
         {
             _problem = $"The server stopped unexpectedly (exit code {code}). The console shows what happened.";
+            if (!wasReady) _ = ExplainFailedStartAsync();
             return;
         }
         Log.Add("error", $"The server stopped unexpectedly (exit code {code}). Starting it again.");
