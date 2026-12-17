@@ -16,7 +16,8 @@ public sealed record ServerStatus(
     int Online, int MaxPlayers, string[] Players,
     double[]? Tps, double? Cpu, long? Memory, DateTime? StartedUtc, bool CanForceStop,
     string AddonKind, int WaitingForRestart,
-    double? AutosaveMinutes, DateTime? SavedUtc, ServerFolder.Backup? LastBackup);
+    double? AutosaveMinutes, DateTime? SavedUtc, ServerFolder.Backup? LastBackup,
+    AddonReport? AddonReport);
 
 /// <summary>Looks after one server: starts and stops it, follows its log, and talks to it over RCON.</summary>
 public sealed class ServerInstance
@@ -41,6 +42,8 @@ public sealed class ServerInstance
 
     Process? _process;
     bool _startedHere;
+    string _java = "java";
+    Task<string?>? _failedStart; // Shared, because a failed start is noticed in two places.
     DateTime? _startedUtc;
     DateTime? _savedUtc; // The last save the panel knows of. The server doesn't mention its automatic ones.
     bool _alive, _ready, _stopAsked, _forced;
@@ -55,6 +58,9 @@ public sealed class ServerInstance
     double[]? _tps;
     PlayerList? _players;
     AddonFolder _addons;
+    readonly List<AddonOutcome> _outcomes = []; // Done since the last start, to be confirmed by the next one.
+    AddonReport? _report;
+    long _logAtStart;
     readonly HashSet<string> _addedWhileRunning = new(StringComparer.OrdinalIgnoreCase);
 
     public ServerInstance(ServerConfig config, ServerStore store, ILogger log, Func<int, bool> ownedByAnother)
@@ -90,7 +96,8 @@ public sealed class ServerInstance
         _tps, _cpu, _memory, _startedUtc,
         _alive && _process is not null && _stopAsked && DateTime.UtcNow - _stopAskedUtc > ForceStopAfter,
         AddonKind, Addons.Changes.Length + WaitingNew,
-        _details.AutosaveMinutes, _savedUtc, _details.LastBackup);
+        _details.AutosaveMinutes, _savedUtc, _details.LastBackup,
+        _report);
 
     // ------------------------------------------------------------------ plugins and mods
 
@@ -129,14 +136,17 @@ public sealed class ServerInstance
     InstallResult Installed(InstallResult result)
     {
         if (_alive && !result.Waiting) lock (_addedWhileRunning) _addedWhileRunning.Add(result.Name);
+        if (!result.Waiting) Remember(new(result.Name, result.OldVersion, result.Version, Removed: false));
         return result;
     }
 
     public bool RemoveAddon(string fileName) => InUse(fileName, loaded =>
     {
-        var name = Addons.Installed().FirstOrDefault(a => a.File == fileName)?.Name;
+        var addon = Addons.Installed().FirstOrDefault(a => a.File == fileName);
+        var name = addon?.Name;
         var waiting = Addons.Remove(fileName, loaded);
         if (!waiting && name is not null) lock (_addedWhileRunning) _addedWhileRunning.Remove(name);
+        if (!waiting && addon is not null) Remember(new(addon.Name, addon.Version, null, Removed: true));
         return waiting;
     });
 
@@ -157,8 +167,41 @@ public sealed class ServerInstance
     void ApplyAddonChanges(bool report)
     {
         if (Addons.Changes.Length == 0) return;
-        foreach (var (ok, text) in Addons.Apply())
-            if (ok || report) Log.Add(ok ? "command" : "warn", text);
+        var (done, problems) = Addons.Apply();
+        foreach (var outcome in done)
+        {
+            Log.Add("command", outcome.What);
+            Remember(outcome);
+        }
+        if (report) foreach (var problem in problems) Log.Add("warn", problem);
+    }
+
+    /// <summary>Keeps what happened to each plugin overall: 1.0 to 2.0 and then to 3.0 is one change.</summary>
+    void Remember(AddonOutcome outcome)
+    {
+        lock (_outcomes)
+        {
+            var at = _outcomes.FindIndex(o => o.Name.Equals(outcome.Name, StringComparison.OrdinalIgnoreCase));
+            if (at < 0) { _outcomes.Add(outcome); return; }
+            var before = _outcomes[at];
+            _outcomes.RemoveAt(at);
+            var old = before.OldVersion;
+            if (outcome.Removed && old is null) return; // Added and taken out again: nothing changed.
+            if (before.Removed && old == outcome.NewVersion) return; // Taken out and put back.
+            _outcomes.Add(outcome with { OldVersion = old });
+        }
+    }
+
+    /// <summary>The server is ready, so its log now shows whether the changed plugins really work.</summary>
+    void ReportAddons()
+    {
+        lock (_outcomes)
+        {
+            if (_outcomes.Count == 0) return;
+            _report = AddonReport.From(_outcomes, [.. Log.After(_logAtStart).Select(l => l.Text)], AddonKind);
+            _outcomes.Clear();
+        }
+        foreach (var item in _report.Items.Where(i => !i.Ok)) Log.Add("error", item.Text);
     }
 
     public Sample[] History() { lock (_historyLock) return [.. _history]; }
@@ -200,6 +243,8 @@ public sealed class ServerInstance
         Log.Poll();
         Log.Add("command", $"Starting {Path.GetFileName(jar)} with Java {java.Version} and {_config.MemoryMb} MB of memory");
 
+        (_java, _failedStart) = (java.Path, null);
+        _logAtStart = Log.Last;
         var process = Launch(java.Path, [.. Java.Flags(_config.MemoryMb), "-jar", Path.GetFileName(jar), "--nogui"]);
         Track(process, startedHere: true);
         Update(_config with { Pid = process.Id, PidStartedUtc = _startedUtc });
@@ -208,12 +253,26 @@ public sealed class ServerInstance
         using var early = new CancellationTokenSource(TimeSpan.FromSeconds(2));
         try { await process.WaitForExitAsync(early.Token); }
         catch (OperationCanceledException) { return; }
-        var (code, output) = await Java.RunAsync(java.Path, [.. Java.Flags(_config.MemoryMb), "-version"]);
-        if (code == 0) return; // Java itself is fine, so the server log has the reason.
-        Forget();
-        _problem = $"Java could not start with {_config.MemoryMb} MB of memory. Lower the memory in Settings, or close other programs.";
-        Log.Add("error", output);
-        throw new UserError(_problem);
+        CheckAlive();
+        if (await ExplainFailedStartAsync() is { } reason) throw new UserError(reason);
+    }
+
+    /// <summary>
+    /// For a server that stopped before it was ready. Java itself may be what failed, which the server's
+    /// log can't show, so try Java alone with the same settings. Returns null if Java is fine.
+    /// </summary>
+    Task<string?> ExplainFailedStartAsync()
+    {
+        lock (_historyLock) return _failedStart ??= Explain(_java, _config.MemoryMb);
+
+        async Task<string?> Explain(string java, int memoryMb)
+        {
+            var (code, output) = await Java.RunAsync(java, [.. Java.Flags(memoryMb), "-version"]);
+            if (code == 0) return null;
+            Log.Add("error", output);
+            if (_alive) return null; // Started again in the meantime.
+            return _problem = $"Java could not start with {memoryMb} MB of memory. Lower the memory in Settings, or close other programs.";
+        }
     }
 
     Process Launch(string java, string[] args)
@@ -363,7 +422,11 @@ public sealed class ServerInstance
     public void PollLog()
     {
         foreach (var line in Log.Poll())
-            if (_alive && LogTail.IsReady(line.Text)) _ready = true;
+            if (_alive && LogTail.IsReady(line.Text))
+            {
+                _ready = true;
+                ReportAddons();
+            }
     }
 
     /// <summary>Called about once a second.</summary>
@@ -421,6 +484,7 @@ public sealed class ServerInstance
         _startedHere = startedHere;
         _alive = true;
         _stopAsked = _forced = false;
+        _report = null;
         _problem = null;
         _ready = false;
         _nextRcon = _nextStats = default;
@@ -451,6 +515,7 @@ public sealed class ServerInstance
         if (!_config.RestartAfterCrash || ran < TimeSpan.FromSeconds(60))
         {
             _problem = $"The server stopped unexpectedly (exit code {code}). The console shows what happened.";
+            if (!wasReady) _ = ExplainFailedStartAsync();
             return;
         }
         Log.Add("error", $"The server stopped unexpectedly (exit code {code}). Starting it again.");

@@ -189,6 +189,9 @@ try {
     await state(a, 'running');
     assert.equal((await status(a)).waitingForRestart, 0);
 
+    const told = await until('the report', async () => (await status(a)).addonReport);
+    assert.deepEqual(told.items.map(i => i.text), ['Installed Kits 1.0', 'Installed Chat 1.0'], 'not Oops, which came and went');
+
     // The server now has both jars open.
     const update = await add('Kits-2.0.jar', plugin('Kits', '2.0'));
     assert.deepEqual([update.data.waiting, update.data.oldVersion], [true, '1.0']);
@@ -200,7 +203,15 @@ try {
     assert.deepEqual(jars(folder), ['Kits-2.0.jar']);
     assert.deepEqual(jars(join(folder, '_old')), ['Chat-1.0.jar', 'Kits-1.0.jar', 'Oops-1.0.jar']);
     assert.equal((await status(a)).waitingForRestart, 0);
-    assert.match(readFileSync(join(live, 'logs', 'latest.log'), 'utf8'), /Loaded name: Kits version: 2.0/);
+    assert.match(readFileSync(join(live, 'logs', 'latest.log'), 'utf8'), /Enabling Kits v2.0/);
+    const report = await until('the report', async () => (await status(a)).addonReport);
+    assert.deepEqual(report.items, [{ text: 'Updated Kits from 1.0 to 2.0', ok: true }, { text: 'Removed Chat 1.0', ok: true }]);
+
+    await add('Broken-1.0.jar', plugin('Broken', '1.0'));
+    await ok(`/servers/${a}/restart`, 'POST');
+    await state(a, 'running');
+    const bad = await until('the report', async () => (await status(a)).addonReport);
+    assert.deepEqual(bad.items, [{ text: 'Installed Broken 1.0, but it did not start. The console shows why.', ok: false }]);
   });
 
   await step('Save now works, and the last save and backup are shown', async () => {
@@ -274,7 +285,10 @@ try {
   await step('too much memory is explained', async () => {
     const change = { name: 'Staging', javaPath: '', autoStart: false, restartAfterCrash: true };
     await ok(`/servers/${b}`, 'PUT', { ...change, memoryMb: 262144 });
-    assert.match((await call(`/servers/${b}/start`, 'POST')).data.error, /could not start with 262144 MB/);
+    // Java can take a while to give up on a slow PC, so the reason comes with the answer or soon after.
+    await call(`/servers/${b}/start`, 'POST');
+    await until('the reason', async () => /could not start with 262144 MB/.test((await status(b)).problem));
+    assert.equal((await status(b)).state, 'stopped');
     await ok(`/servers/${b}`, 'PUT', { ...change, memoryMb: 512 });
   });
 

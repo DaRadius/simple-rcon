@@ -29,6 +29,7 @@ export function plugins(server) {
   const waitingText = el('p', { class: 'hint' });
   const waitingList = el('ul', { class: 'rows' });
   const waiting = el('section', { class: 'waiting', hidden: true }, waitingTitle, waitingText, waitingList);
+  const report = el('section', { class: 'report', hidden: true }, el('h2', {}, 'Changed at the last start'), el('ul', { class: 'rows' }));
   const title = el('h2');
   const list = el('ul', { class: 'rows' });
   const empty = el('p', { class: 'hint', hidden: true });
@@ -89,9 +90,15 @@ export function plugins(server) {
 
   let seen = null;
   function update(s) {
+    report.hidden = !s.addonReport;
+    if (s.addonReport && report.dataset.id !== String(s.addonReport.id)) {
+      report.dataset.id = s.addonReport.id;
+      report.classList.toggle('bad', s.addonReport.items.some(i => !i.ok));
+      report.lastChild.replaceChildren(...s.addonReport.items.map(i => el('li', {}, el('div', { class: 'grow' }, i.text))));
+    }
     const key = `${s.state}:${s.waitingForRestart}:${s.startedUtc}`;
     if (key !== seen) { seen = key; load(); }
   }
 
-  return { node: [zone.node, waiting, el('section', {}, title, empty, list), old], update };
+  return { node: [zone.node, waiting, report, el('section', {}, title, empty, list), old], update };
 }

@@ -34,6 +34,9 @@ public sealed partial class LogTail(string path)
             foreach (var line in text.TrimEnd().Split('\n')) Append(kind, line.TrimEnd('\r'));
     }
 
+    /// <summary>The number of the newest line.</summary>
+    public long Last { get { lock (_lock) return _seq; } }
+
     public List<LogLine> After(long seq)
     {
         lock (_lock) return seq >= _seq ? [] : _lines.Where(l => l.Seq > seq).ToList();
