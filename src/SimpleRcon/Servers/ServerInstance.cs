@@ -66,6 +66,7 @@ public sealed class ServerInstance
         Files = new(config.Folder, Path.Combine(store.DataFolder, "earlier-versions", config.Id));
         Log = new(_folder.LogPath);
         Log.Poll();
+        CheckAlive(searchNow: true); // So a server that is already running never shows as offline first.
     }
 
     public ServerConfig Config => _config;

@@ -156,6 +156,7 @@ try {
     await sleep(1500);
     assert.match(readFileSync(join(live, 'logs', 'latest.log'), 'utf8'), /Done/);
     await openPanel();
+    assert.notEqual((await status(a)).state, 'stopped', 'a running server is never shown as offline, even at first');
     const s = await state(a, 'running');
     assert.ok(s.memory > 0);
   });
