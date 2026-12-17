@@ -118,12 +118,12 @@ public sealed class ServerInstance
         try
         {
             await using (var file = File.Create(upload)) await content.CopyToAsync(file, ct);
-            return Installed(InUse(fileName, running => Addons.Install(upload, fileName, running)));
+            return Installed(InUse(fileName, loaded => Addons.Install(upload, fileName, loaded)));
         }
         finally { File.Delete(upload); }
     }
 
-    public InstallResult RestoreAddon(string fileName) => Installed(InUse(fileName, running => Addons.Restore(fileName, running)));
+    public InstallResult RestoreAddon(string fileName) => Installed(InUse(fileName, loaded => Addons.Restore(fileName, loaded)));
 
     InstallResult Installed(InstallResult result)
     {
@@ -131,13 +131,22 @@ public sealed class ServerInstance
         return result;
     }
 
-    public bool RemoveAddon(string fileName) => InUse(fileName, running => Addons.Remove(fileName, running));
+    public bool RemoveAddon(string fileName) => InUse(fileName, loaded =>
+    {
+        var name = Addons.Installed().FirstOrDefault(a => a.File == fileName)?.Name;
+        var waiting = Addons.Remove(fileName, loaded);
+        if (!waiting && name is not null) lock (_addedWhileRunning) _addedWhileRunning.Remove(name);
+        return waiting;
+    });
 
     public void CancelAddonChange(string id) => Addons.Cancel(id);
 
-    T InUse<T>(string fileName, Func<bool, T> action)
+    /// <summary>The action gets a way to ask whether the server has a plugin loaded. One that was added since it started isn't.</summary>
+    T InUse<T>(string fileName, Func<Func<string, bool>, T> action)
     {
-        try { return action(IsAlive()); }
+        var running = IsAlive();
+        bool Loaded(string name) { lock (_addedWhileRunning) return running && !_addedWhileRunning.Contains(name); }
+        try { return action(Loaded); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             throw new UserError($"{fileName} could not be changed, because another program is using it or the folder can't be written to. Nothing was changed.");

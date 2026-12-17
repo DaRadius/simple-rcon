@@ -69,7 +69,8 @@ public sealed class AddonFolder
     }
 
     /// <summary>Installs the jar saved at <paramref name="upload"/>, replacing any other version of the same plugin.</summary>
-    public InstallResult Install(string upload, string fileName, bool running)
+    /// <param name="inUse">Whether the running server has the plugin with this name open.</param>
+    public InstallResult Install(string upload, string fileName, Func<string, bool> inUse)
     {
         CheckName(fileName);
         var jar = AddonJar.Read(upload, fileName, Kind);
@@ -88,7 +89,7 @@ public sealed class AddonFolder
 
             var oldVersion = old.FirstOrDefault()?.Version;
             var oldFiles = old.Select(a => a.File).ToArray();
-            if (!running || old.Length == 0)
+            if (!old.Any(a => inUse(a.Name)))
             {
                 Swap(oldFiles, upload, fileName);
                 return new(jar.Name, jar.Version, oldVersion, old.Length > 0, false);
@@ -104,7 +105,7 @@ public sealed class AddonFolder
     }
 
     /// <summary>Returns true if it has to wait for the server to stop.</summary>
-    public bool Remove(string fileName, bool running)
+    public bool Remove(string fileName, Func<string, bool> inUse)
     {
         CheckName(fileName);
         lock (_lock)
@@ -112,7 +113,7 @@ public sealed class AddonFolder
             var addon = List(_folder).FirstOrDefault(a => a.File == fileName) ?? throw new UserError($"{fileName} is not in the {Kind} folder any more.");
             if (addon.Waiting == "remove") return true;
             if (_changes.FirstOrDefault(c => c.OldFiles.Contains(fileName, Names)) is { } waiting) CancelCore(waiting);
-            if (!running) { Swap([fileName], null, null); return false; }
+            if (!inUse(addon.Name)) { Swap([fileName], null, null); return false; }
             _changes.Add(new(Guid.NewGuid().ToString("N")[..8], addon.Name, addon.Version, null, null, [fileName]));
             Save();
             return true;
@@ -120,7 +121,7 @@ public sealed class AddonFolder
     }
 
     /// <summary>Puts a jar from _old back. Whatever version is there now goes to _old instead.</summary>
-    public InstallResult Restore(string fileName, bool running)
+    public InstallResult Restore(string fileName, Func<string, bool> inUse)
     {
         CheckName(fileName);
         var source = Path.Combine(_old, fileName);
@@ -130,7 +131,7 @@ public sealed class AddonFolder
         try
         {
             // "Name (2).jar" is how _old keeps two files with the same name apart.
-            var result = Install(copy, System.Text.RegularExpressions.Regex.Replace(fileName, @" \(\d+\)\.jar$", ".jar"), running);
+            var result = Install(copy, System.Text.RegularExpressions.Regex.Replace(fileName, @" \(\d+\)\.jar$", ".jar"), inUse);
             File.Delete(source);
             return result;
         }

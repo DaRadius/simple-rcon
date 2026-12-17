@@ -43,6 +43,7 @@ export function toast(text, bad = false) {
   const note = el('p', { class: bad ? 'bad' : '' }, el('span', {}, text),
     el('button', { type: 'button', onclick: () => note.remove() }, 'Close'));
   $('toasts').append(note);
+  while ($('toasts').childElementCount > 3) $('toasts').firstElementChild.remove();
   setTimeout(() => note.remove(), bad ? 12000 : 4000);
 }
 

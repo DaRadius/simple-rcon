@@ -22,7 +22,7 @@ public sealed class AddonTests : IDisposable
     }
 
     InstallResult Install(string name, string version, bool running, string? file = null) =>
-        _addons.Install(Upload("plugin.yml", $"name: {name}\nversion: '{version}'\nmain: a.B\n"), file ?? $"{name}-{version}.jar", running);
+        _addons.Install(Upload("plugin.yml", $"name: {name}\nversion: '{version}'\nmain: a.B\n"), file ?? $"{name}-{version}.jar", _ => running);
 
     string[] Files(string folder = "") => [.. Directory.GetFiles(Path.Combine(_server, "plugins", folder), "*.jar").Select(f => Path.GetFileName(f)!).Order()];
 
@@ -65,14 +65,14 @@ public sealed class AddonTests : IDisposable
     public void Removing_can_be_cancelled_and_undone()
     {
         Install("Kits", "1.0", running: false);
-        Assert.True(_addons.Remove("Kits-1.0.jar", running: true));
+        Assert.True(_addons.Remove("Kits-1.0.jar", _ => true));
         Assert.Equal("remove", Assert.Single(_addons.Installed()).Waiting);
         _addons.Cancel(Assert.Single(_addons.Changes).Id);
         Assert.Null(Assert.Single(_addons.Installed()).Waiting);
 
-        Assert.False(_addons.Remove("Kits-1.0.jar", running: false));
+        Assert.False(_addons.Remove("Kits-1.0.jar", _ => false));
         Assert.Empty(Files());
-        _addons.Restore("Kits-1.0.jar", running: false);
+        _addons.Restore("Kits-1.0.jar", _ => false);
         Assert.Equal(["Kits-1.0.jar"], Files());
         Assert.Empty(Files("_old"));
     }
@@ -83,7 +83,7 @@ public sealed class AddonTests : IDisposable
         for (var v = 1; v <= 3; v++) Install("Kits", $"{v}.0", running: false, "Kits.jar");
         Assert.Equal(["Kits (2).jar", "Kits.jar"], Files("_old"));
         Assert.Equal("3.0", Assert.Single(_addons.Installed()).Version);
-        _addons.Restore("Kits (2).jar", running: false);
+        _addons.Restore("Kits (2).jar", _ => false);
         Assert.Equal(["Kits.jar"], Files());
         Assert.Equal("2.0", Assert.Single(_addons.Installed()).Version);
     }
@@ -107,18 +107,18 @@ public sealed class AddonTests : IDisposable
     [InlineData("other.txt", "", "not a plugin")]
     [InlineData("plugin.yml", "version: 1", "has no name")]
     public void Explains_jars_that_do_not_belong(string entry, string text, string reason) =>
-        Assert.Contains(reason, Assert.Throws<UserError>(() => _addons.Install(Upload(entry, text), "a.jar", false)).Message);
+        Assert.Contains(reason, Assert.Throws<UserError>(() => _addons.Install(Upload(entry, text), "a.jar", _ => false)).Message);
 
     [Fact]
     public void Refuses_damaged_files_bad_names_and_repeats()
     {
         var broken = _addons.NewUpload();
         File.WriteAllText(broken, "<html>404</html>");
-        Assert.Contains("damaged", Assert.Throws<UserError>(() => _addons.Install(broken, "a.jar", false)).Message);
+        Assert.Contains("damaged", Assert.Throws<UserError>(() => _addons.Install(broken, "a.jar", _ => false)).Message);
         foreach (var name in new[] { "../a.jar", "a.zip", "..\\a.jar", "a:b.jar", "con.jar" })
             Assert.Throws<UserError>(() => Install("A", "1", false, name));
         Install("Kits", "1.0", false);
-        Assert.Contains("already installed", Assert.Throws<UserError>(() => _addons.Install(Copy("Kits-1.0.jar"), "Kits-1.0.jar", false)).Message);
+        Assert.Contains("already installed", Assert.Throws<UserError>(() => _addons.Install(Copy("Kits-1.0.jar"), "Kits-1.0.jar", _ => false)).Message);
     }
 
     string Copy(string file)

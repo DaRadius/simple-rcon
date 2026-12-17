@@ -180,6 +180,9 @@ try {
     assert.equal((await add('Kits-1.0.jar', plugin('Kits', '1.0'))).data.waiting, false);
     assert.equal((await add('Chat-1.0.jar', plugin('Chat', '1.0'))).data.waiting, false);
     assert.equal((await status(a)).waitingForRestart, 2);
+    assert.equal((await add('Oops-1.0.jar', plugin('Oops', '1.0'))).data.waiting, false);
+    assert.equal((await ok(`/servers/${a}/plugins?file=Oops-1.0.jar`, 'DELETE')).waiting, false, 'it was never loaded, so it can go at once');
+    assert.equal((await status(a)).waitingForRestart, 2);
     assert.match((await add('bad.jar', 'hello')).data.error, /damaged/);
     await ok(`/servers/${a}/restart`, 'POST');
     await state(a, 'running');
@@ -194,7 +197,7 @@ try {
     await ok(`/servers/${a}/restart`, 'POST');
     await state(a, 'running');
     assert.deepEqual(jars(folder), ['Kits-2.0.jar']);
-    assert.deepEqual(jars(join(folder, '_old')), ['Chat-1.0.jar', 'Kits-1.0.jar']);
+    assert.deepEqual(jars(join(folder, '_old')), ['Chat-1.0.jar', 'Kits-1.0.jar', 'Oops-1.0.jar']);
     assert.equal((await status(a)).waitingForRestart, 0);
     assert.match(readFileSync(join(live, 'logs', 'latest.log'), 'utf8'), /Loaded name: Kits version: 2.0/);
   });
