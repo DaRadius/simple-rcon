@@ -2,7 +2,7 @@
 //   node tests/smoke/smoke.mjs <path to SimpleRCON or SimpleRCON.exe>
 // Needs Node 20+ and a JDK. --keep leaves everything running, to look at in a browser.
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, copyFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, copyFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,6 +46,17 @@ async function openPanel() {
   panel = spawn(exe, ['--port', String(PORT), '--data', join(root, 'data'), '--no-browser'], { stdio: ['ignore', 'inherit', 'inherit'] });
   await until('the panel to open', async () => (await call('/about')).status === 200);
 }
+async function send(path, content) {
+  const r = await fetch(`${base}/api${path}`, { method: 'POST', headers: { 'X-Simple-RCON': '1' }, body: content });
+  return { status: r.status, data: r.status === 204 ? null : await r.json() };
+}
+function plugin(name, version) {
+  const folder = mkdtempSync(join(root, 'plugin-'));
+  writeFileSync(join(folder, 'plugin.yml'), `name: ${name}\nversion: ${version}\n`);
+  execFileSync('jar', ['cf', join(folder, 'p.jar'), '-C', folder, 'plugin.yml']);
+  return readFileSync(join(folder, 'p.jar'));
+}
+const jars = folder => (existsSync(folder) ? readdirSync(folder).filter(f => f.endsWith('.jar')).sort() : []);
 async function closePanel() {
   const gone = new Promise(r => panel.once('exit', r));
   panel.kill('SIGKILL');
@@ -90,7 +101,7 @@ try {
 
   await step('the panel opens and serves its pages', async () => {
     await openPanel();
-    for (const path of ['/', '/app.js', '/lib.js', '/overview.js', '/console.js', '/settings.js', '/style.css', '/icon.svg'])
+    for (const path of ['/', '/app.js', '/lib.js', '/overview.js', '/console.js', '/plugins.js', '/files.js', '/settings.js', '/style.css', '/icon.svg'])
       assert.equal((await fetch(base + path)).status, 200, path);
   });
 
@@ -145,6 +156,7 @@ try {
     await sleep(1500);
     assert.match(readFileSync(join(live, 'logs', 'latest.log'), 'utf8'), /Done/);
     await openPanel();
+    assert.notEqual((await status(a)).state, 'stopped', 'a running server is never shown as offline, even at first');
     const s = await state(a, 'running');
     assert.ok(s.memory > 0);
   });
@@ -161,6 +173,68 @@ try {
     const text = readFileSync(join(test, 'server.properties'), 'utf8');
     assert.match(text, /enable-rcon=true\nrcon.port=25776\nrcon.password=[A-Za-z0-9]{24}\nlevel-name=main\nmotd=\\u00A7cHello\n/);
     assert.ok(existsSync(join(test, 'server.properties.bak')));
+  });
+
+  await step('plugins install at once, and updates wait for the restart', async () => {
+    const add = (file, content) => send(`/servers/${a}/plugins?file=${file}`, content);
+    const folder = join(live, 'plugins');
+    assert.equal((await add('Kits-1.0.jar', plugin('Kits', '1.0'))).data.waiting, false);
+    assert.equal((await add('Chat-1.0.jar', plugin('Chat', '1.0'))).data.waiting, false);
+    assert.equal((await status(a)).waitingForRestart, 2);
+    assert.equal((await add('Oops-1.0.jar', plugin('Oops', '1.0'))).data.waiting, false);
+    assert.equal((await ok(`/servers/${a}/plugins?file=Oops-1.0.jar`, 'DELETE')).waiting, false, 'it was never loaded, so it can go at once');
+    assert.equal((await status(a)).waitingForRestart, 2);
+    assert.match((await add('bad.jar', 'hello')).data.error, /damaged/);
+    await ok(`/servers/${a}/restart`, 'POST');
+    await state(a, 'running');
+    assert.equal((await status(a)).waitingForRestart, 0);
+
+    // The server now has both jars open.
+    const update = await add('Kits-2.0.jar', plugin('Kits', '2.0'));
+    assert.deepEqual([update.data.waiting, update.data.oldVersion], [true, '1.0']);
+    assert.equal((await ok(`/servers/${a}/plugins?file=Chat-1.0.jar`, 'DELETE')).waiting, true);
+    assert.deepEqual(jars(folder), ['Chat-1.0.jar', 'Kits-1.0.jar']);
+    assert.equal((await status(a)).waitingForRestart, 2);
+    await ok(`/servers/${a}/restart`, 'POST');
+    await state(a, 'running');
+    assert.deepEqual(jars(folder), ['Kits-2.0.jar']);
+    assert.deepEqual(jars(join(folder, '_old')), ['Chat-1.0.jar', 'Kits-1.0.jar', 'Oops-1.0.jar']);
+    assert.equal((await status(a)).waitingForRestart, 0);
+    assert.match(readFileSync(join(live, 'logs', 'latest.log'), 'utf8'), /Loaded name: Kits version: 2.0/);
+  });
+
+  await step('Save now works, and the last save and backup are shown', async () => {
+    writeFileSync(join(live, 'bukkit.yml'), 'ticks-per:\n  autosave: 6000\n');
+    mkdirSync(join(live, 'backups'));
+    writeFileSync(join(live, 'backups', 'Backup-1.zip'), '');
+    await ok(`/servers/${a}/save`, 'POST');
+    const s = await until('the details', async () => { const s = await status(a); return s.lastBackup && s; });
+    assert.ok(Date.now() - new Date(s.savedUtc) < 20000);
+    assert.equal(s.autosaveMinutes, 5);
+    assert.equal(s.lastBackup.name, 'Backup-1.zip');
+    assert.match((await call(`/servers/${b}/save`, 'POST')).data.error, /not running/);
+  });
+
+  await step('files can be edited, uploaded and downloaded while the server runs', async () => {
+    const files = `/servers/${a}/files`;
+    const props = await ok(`${files}?path=server.properties`);
+    assert.ok(!props.text.includes('test-only'), 'the password is hidden');
+    await ok(`${files}?path=server.properties`, 'PUT', { text: props.text.replace('level-name', 'difficulty=hard\nlevel-name'), version: props.version, overwrite: false });
+    const saved = readFileSync(join(live, 'server.properties'), 'utf8');
+    assert.match(saved, /rcon.password=test-only\ndifficulty=hard\n/);
+    assert.equal((await call(`${files}?path=server.properties`, 'PUT', { text: 'x', version: props.version, overwrite: false })).data.code, 'changed');
+    assert.equal((await ok(`${files}/versions?path=server.properties`)).length, 1);
+
+    const big = Buffer.alloc(40 * 2 ** 20, 7); // More than other requests may send.
+    assert.equal((await send(`${files}?folder=plugins&name=big%20one.dat`, big)).status, 204);
+    assert.equal((await send(`${files}?folder=plugins&name=big%20one.dat`, big)).data.code, 'exists');
+    const download = await fetch(`${base}/api${files}/download?path=plugins/big%20one.dat`);
+    assert.match(download.headers.get('content-disposition'), /attachment.*big one.dat/);
+    assert.ok(big.equals(Buffer.from(await download.arrayBuffer())));
+    assert.equal((await fetch(`${base}/api${files}/download?path=logs/latest.log`)).status, 200, 'the open log can be read');
+    for (const path of ['../data/servers.json', '..%5Cdata%5Cservers.json', 'plugins/../../data/servers.json'])
+      assert.equal((await call(`${files}?path=${path}`)).status, 400, path);
+    rmSync(join(live, 'plugins', 'big one.dat'));
   });
 
   await step('two servers run side by side', async () => {

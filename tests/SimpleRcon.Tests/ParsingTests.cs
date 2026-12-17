@@ -14,6 +14,14 @@ public class ParsingTests
         Assert.Equal((online, max, names), (list.Online, list.Max, string.Join('|', list.Names)));
     }
 
+    [Theory]
+    [InlineData("\\u00A7", "§")]
+    [InlineData("Hello \\u00A7c\\u2603", "Hello §c☃")]
+    [InlineData("\\u00A", "u00A")] // Cut off: kept as it is, not an error.
+    [InlineData("end\\", "end\\")]
+    public void Reads_escaped_characters(string value, string expected) =>
+        Assert.Equal(expected, ServerProperties.Parse($"motd={value}\r\n")["motd"]);
+
     [Fact]
     public void Reads_tps()
     {
@@ -47,6 +55,29 @@ public sealed class FileTests : IDisposable
         Assert.Equal("#comment é\r\nmotd=\\u00A7c⚠ TEST\\: yes\r\nrcon.port=25575\r\nenable-rcon=true\r\n", File.ReadAllText(In("p")));
         Assert.Equal("§c⚠ TEST: yes", ServerProperties.Read(In("p"))["motd"]);
         Assert.Contains("rcon.port=1\r\n", File.ReadAllText(In("p.bak")));
+    }
+
+    [Fact]
+    public void Knows_how_often_worlds_save_and_the_newest_backup()
+    {
+        var server = new ServerFolder(_folder);
+        Assert.Null(server.Read().AutosaveMinutes);
+        Assert.Null(server.Read().LastBackup);
+
+        File.WriteAllText(In("bukkit.yml"), "settings:\n  x: 1\nticks-per:\n  animal-spawns: 400\n  autosave: 6000\n");
+        Directory.CreateDirectory(In("config"));
+        File.WriteAllText(In("config/paper-world-defaults.yml"), "chunks:\n  auto-save-interval: default\n");
+        Assert.Equal(5, server.Read().AutosaveMinutes);
+        File.WriteAllText(In("config/paper-world-defaults.yml"), "chunks:\n  auto-save-interval: 1200\n");
+        Assert.Equal(1, server.Read().AutosaveMinutes);
+
+        Directory.CreateDirectory(In("backups/archive"));
+        foreach (var (name, hour) in new[] { ("backups/a.zip", 1), ("backups/archive/b.zip", 3), ("backups/c.zip", 2), ("backups/d.zip.partial", 4) })
+        {
+            File.WriteAllText(In(name), "");
+            File.SetLastWriteTimeUtc(In(name), new(2026, 1, 1, hour, 0, 0, DateTimeKind.Utc));
+        }
+        Assert.Equal("b.zip", server.Read().LastBackup!.Name);
     }
 
     [Fact]

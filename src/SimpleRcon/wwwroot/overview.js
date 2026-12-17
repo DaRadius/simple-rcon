@@ -1,6 +1,14 @@
-import { el, api, setText, gb, duration, stateNames } from './lib.js';
+import { el, api, setText, gb, duration, when, stateNames } from './lib.js';
 
 const MINUTES = 60;
+
+/** The server says nothing when it saves by itself, so only saves the panel knows about get a time. */
+function saves(s) {
+  const every = Math.round(s.autosaveMinutes * 10) / 10;
+  const auto = s.autosaveMinutes === null ? 'Automatic'
+    : every === 0 ? 'Automatic saving is off' : `Automatic, every ${every === 1 ? 'minute' : `${every} minutes`} while running`;
+  return s.savedUtc ? `${auto}. Last known save: ${when(s.savedUtc)}` : auto;
+}
 
 export function overview(server) {
   const now = el('span', { class: 'ticks-now' });
@@ -13,7 +21,7 @@ export function overview(server) {
 
   const facts = {};
   const list = el('dl', { class: 'facts' });
-  for (const [key, label] of [['players', 'Players'], ['cpu', 'CPU'], ['memory', 'Memory'], ['up', 'Running for'],
+  for (const [key, label] of [['players', 'Players'], ['cpu', 'CPU'], ['memory', 'Memory'], ['up', 'Running for'], ['saves', 'World saves'], ['backup', 'Last backup'],
     ['address', 'Address on this PC'], ['rcon', 'RCON'], ['voice', 'Voice chat port'], ['jar', 'Server jar'], ['folder', 'Folder']]) {
     facts[key] = el('dd');
     list.append(el('dt', {}, label), facts[key]);
@@ -41,8 +49,11 @@ export function overview(server) {
 
     setText(facts.players, running ? `${s.online} of ${s.maxPlayers}` : '–');
     setText(facts.cpu, s.cpu === null ? '–' : `${Math.round(s.cpu)}% of this PC`);
-    setText(facts.memory, s.memory === null ? '–' : `${gb(s.memory)} in use (${(s.memoryMb / 1024).toFixed(1)} GB set)`);
+    setText(facts.memory, s.memory === null ? '–' : `${gb(s.memory)} reserved (set to ${(s.memoryMb / 1024).toFixed(1)} GB)`);
     setText(facts.up, s.startedUtc ? duration(Date.now() - new Date(s.startedUtc)) : '–');
+    setText(facts.saves, saves(s));
+    setText(facts.backup, s.lastBackup ? when(s.lastBackup.timeUtc) : 'None found');
+    facts.backup.title = s.lastBackup?.name ?? '';
     setText(facts.address, `localhost:${s.gamePort}`);
     setText(facts.rcon, !s.rconEnabled ? 'Off. Turn it on in Settings' : `Port ${s.rconPort}${s.rconConnected ? ', connected' : ''}`);
     setText(facts.voice, s.voicePort ?? 'None');

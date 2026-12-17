@@ -10,12 +10,14 @@ It is one `.exe`. Double-click it and the panel opens in your browser.
 - **Several servers in one place.** Switch between them from the sidebar and see which are running.
 - **Start, stop and restart**, with no server window left open. Servers keep running when you close the panel, and the panel finds them again when you reopen it. It also finds servers you started another way, such as with `start.bat`.
 - **Live console** with colours for warnings, errors and chat, filters, search, and command history (Up and Down).
-- **Overview** with players, CPU, memory, ports, and an hour of TPS.
+- **Plugins by drag and drop.** Updates wait for the next restart if the server is running, and old versions are kept.
+- **Files:** browse, edit, upload and download, with earlier versions to go back to and passwords kept off the screen.
+- **Overview** with players, CPU, memory, ports, an hour of TPS, saves and the last backup. **Save now** is one click.
 - **Crash restarts**, unless the server fails within its first minute.
 
 ## Planned
 
-Plugins by drag and drop, a file editor, backups, schedules, player and scene tools, creating and copying servers, and accounts for trusted friends.
+Making and restoring backups, schedules, player and scene tools, creating and copying servers, and accounts for trusted friends.
 
 ## Getting started
 
@@ -44,7 +46,7 @@ ASP.NET Core (.NET 10) with a plain JavaScript front end built into the program.
 | Folder | Contents |
 | --- | --- |
 | `src/SimpleRcon/Minecraft` | RCON client, log reader, `server.properties`, finding Java |
-| `src/SimpleRcon/Servers` | Starting, stopping and watching server processes |
+| `src/SimpleRcon/Servers` | Starting, stopping and watching servers, their plugins and their files |
 | `src/SimpleRcon/Web` | The API, the live event stream, and the check that only this PC can connect |
 | `src/SimpleRcon/wwwroot` | The pages |
 | `tests` | Unit tests, and a smoke test that runs the finished program against a stand-in server |

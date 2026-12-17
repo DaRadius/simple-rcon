@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Http.Features;
 using SimpleRcon.Servers;
 
 namespace SimpleRcon.Web;
@@ -9,6 +10,7 @@ public static class Api
     public sealed record AddRequest(string Name, string Folder, int MemoryMb);
     public sealed record ChangeRequest(string Name, int MemoryMb, string? JavaPath, bool AutoStart, bool RestartAfterCrash);
     public sealed record CommandRequest(string Command);
+    public sealed record SaveRequest(string Text, string? Version, bool Overwrite);
 
     public static void ConfigureJson(JsonSerializerOptions json) =>
         json.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
@@ -31,13 +33,51 @@ public static class Api
         servers.MapPost("/{id}/start", async (ServerManager m, string id) => { await m.Get(id).StartAsync(); return Results.NoContent(); });
         servers.MapPost("/{id}/stop", async (ServerManager m, string id) => { await m.Get(id).StopAsync(); return Results.NoContent(); });
         servers.MapPost("/{id}/restart", async (ServerManager m, string id) => { await m.Get(id).RestartAsync(); return Results.NoContent(); });
+        servers.MapPost("/{id}/save", async (ServerManager m, string id) => { await m.Get(id).SaveAsync(); return Results.NoContent(); });
         servers.MapPost("/{id}/force-stop", (ServerManager m, string id) => { m.Get(id).ForceStop(); return Results.NoContent(); });
         servers.MapPost("/{id}/set-up-rcon", (ServerManager m, string id) => { m.SetUpRcon(id); return Results.NoContent(); });
         servers.MapPost("/{id}/command", async (ServerManager m, string id, CommandRequest r) =>
             new { reply = await m.Get(id).CommandAsync(r.Command ?? "") });
         servers.MapGet("/{id}/history", (ServerManager m, string id) => m.Get(id).History());
 
+        servers.MapGet("/{id}/plugins", (ServerManager m, string id) => m.Get(id).ListAddons());
+        servers.MapPost("/{id}/plugins", (ServerManager m, HttpContext c, string id, string file) =>
+            m.Get(id).InstallAddonAsync(Upload(c, MaxPluginBytes), file, c.RequestAborted));
+        servers.MapDelete("/{id}/plugins", (ServerManager m, string id, string file) => new { waiting = m.Get(id).RemoveAddon(file) });
+        servers.MapPost("/{id}/plugins/restore", (ServerManager m, string id, string file) => m.Get(id).RestoreAddon(file));
+        servers.MapDelete("/{id}/plugins/changes/{change}", (ServerManager m, string id, string change) =>
+        {
+            m.Get(id).CancelAddonChange(change);
+            return Results.NoContent();
+        });
+
+        servers.MapGet("/{id}/files", (ServerManager m, string id, string? path) => m.Get(id).Files.Open(path ?? ""));
+        servers.MapPut("/{id}/files", (ServerManager m, string id, string path, SaveRequest r) =>
+            new { warning = m.Get(id).Files.Save(path, r.Text ?? "", r.Version, r.Overwrite) });
+        servers.MapPost("/{id}/files", async (ServerManager m, HttpContext c, string id, string? folder, string name, bool? replace) =>
+        {
+            await m.Get(id).Files.UploadAsync(folder ?? "", name, Upload(c, MaxFileBytes), replace ?? false, c.RequestAborted);
+            return Results.NoContent();
+        });
+        servers.MapGet("/{id}/files/download", (ServerManager m, string id, string path) =>
+        {
+            var (content, name) = m.Get(id).Files.Download(path);
+            return Results.File(content, "application/octet-stream", name);
+        });
+        servers.MapGet("/{id}/files/versions", (ServerManager m, string id, string path) => m.Get(id).Files.CopiesOf(path));
+        servers.MapGet("/{id}/files/version", (ServerManager m, string id, string path, string version) =>
+            new { text = m.Get(id).Files.ReadCopy(path, version) });
+
         api.MapGet("/events", (ServerManager m, HttpContext c, IHostApplicationLifetime life, string? server) => StreamAsync(m, c, life, server, json));
+    }
+
+    const long MaxPluginBytes = 512L << 20, MaxFileBytes = 8L << 30;
+
+    /// <summary>The request body, with a bigger limit than other requests get.</summary>
+    static Stream Upload(HttpContext context, long maxBytes)
+    {
+        if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit) limit.MaxRequestBodySize = maxBytes;
+        return context.Request.Body;
     }
 
     /// <summary>

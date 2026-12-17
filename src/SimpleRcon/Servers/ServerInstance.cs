@@ -14,7 +14,9 @@ public sealed record ServerStatus(
     int MemoryMb, string? JavaPath, bool AutoStart, bool RestartAfterCrash,
     bool RconEnabled, bool RconConnected, string? RconProblem,
     int Online, int MaxPlayers, string[] Players,
-    double[]? Tps, double? Cpu, long? Memory, DateTime? StartedUtc, bool CanForceStop);
+    double[]? Tps, double? Cpu, long? Memory, DateTime? StartedUtc, bool CanForceStop,
+    string AddonKind, int WaitingForRestart,
+    double? AutosaveMinutes, DateTime? SavedUtc, ServerFolder.Backup? LastBackup);
 
 /// <summary>Looks after one server: starts and stops it, follows its log, and talks to it over RCON.</summary>
 public sealed class ServerInstance
@@ -40,7 +42,8 @@ public sealed class ServerInstance
     Process? _process;
     bool _startedHere;
     DateTime? _startedUtc;
-    bool _alive, _ready, _stopAsked;
+    DateTime? _savedUtc; // The last save the panel knows of. The server doesn't mention its automatic ones.
+    bool _alive, _ready, _stopAsked, _forced;
     volatile bool _removed;
     DateTime _stopAskedUtc;
     string? _problem, _rconProblem;
@@ -51,18 +54,24 @@ public sealed class ServerInstance
     long? _memory;
     double[]? _tps;
     PlayerList? _players;
+    AddonFolder _addons;
+    readonly HashSet<string> _addedWhileRunning = new(StringComparer.OrdinalIgnoreCase);
 
     public ServerInstance(ServerConfig config, ServerStore store, ILogger log, Func<int, bool> ownedByAnother)
     {
         (_config, _store, _log, _ownedByAnother) = (config, store, log, ownedByAnother);
         _folder = new(config.Folder);
         _details = ReadDetails();
+        _addons = new(config.Folder, AddonKind);
+        Files = new(config.Folder, Path.Combine(store.DataFolder, "earlier-versions", config.Id));
         Log = new(_folder.LogPath);
         Log.Poll();
+        CheckAlive(searchNow: true); // So a server that is already running never shows as offline first.
     }
 
     public ServerConfig Config => _config;
     public LogTail Log { get; }
+    public ServerFiles Files { get; }
     public int? Pid => _process?.Id;
 
     public ServerState State =>
@@ -79,7 +88,78 @@ public sealed class ServerInstance
         _details.RconEnabled && _details.RconPassword.Length > 0, _rcon.Connected, _rconProblem,
         _players?.Online ?? 0, _players?.Max ?? _details.MaxPlayers, _players?.Names ?? [],
         _tps, _cpu, _memory, _startedUtc,
-        _alive && _process is not null && _stopAsked && DateTime.UtcNow - _stopAskedUtc > ForceStopAfter);
+        _alive && _process is not null && _stopAsked && DateTime.UtcNow - _stopAskedUtc > ForceStopAfter,
+        AddonKind, Addons.Changes.Length + WaitingNew,
+        _details.AutosaveMinutes, _savedUtc, _details.LastBackup);
+
+    // ------------------------------------------------------------------ plugins and mods
+
+    string AddonKind => _jar is not null && Path.GetFileName(_jar).StartsWith("fabric", StringComparison.OrdinalIgnoreCase) ? "mods" : "plugins";
+
+    AddonFolder Addons => _addons.Kind == AddonKind ? _addons : _addons = new(_config.Folder, AddonKind);
+
+    int WaitingNew { get { lock (_addedWhileRunning) return _addedWhileRunning.Count; } }
+
+    bool IsAlive()
+    {
+        CheckAlive(searchNow: true);
+        return _alive;
+    }
+
+    public object ListAddons()
+    {
+        string[] added;
+        lock (_addedWhileRunning) added = [.. _addedWhileRunning];
+        return new { kind = AddonKind, running = IsAlive(), installed = Addons.Installed(), old = Addons.Old(), changes = Addons.Changes, added };
+    }
+
+    public async Task<InstallResult> InstallAddonAsync(Stream content, string fileName, CancellationToken ct)
+    {
+        var upload = Addons.NewUpload();
+        try
+        {
+            await using (var file = File.Create(upload)) await content.CopyToAsync(file, ct);
+            return Installed(InUse(fileName, loaded => Addons.Install(upload, fileName, loaded)));
+        }
+        finally { File.Delete(upload); }
+    }
+
+    public InstallResult RestoreAddon(string fileName) => Installed(InUse(fileName, loaded => Addons.Restore(fileName, loaded)));
+
+    InstallResult Installed(InstallResult result)
+    {
+        if (_alive && !result.Waiting) lock (_addedWhileRunning) _addedWhileRunning.Add(result.Name);
+        return result;
+    }
+
+    public bool RemoveAddon(string fileName) => InUse(fileName, loaded =>
+    {
+        var name = Addons.Installed().FirstOrDefault(a => a.File == fileName)?.Name;
+        var waiting = Addons.Remove(fileName, loaded);
+        if (!waiting && name is not null) lock (_addedWhileRunning) _addedWhileRunning.Remove(name);
+        return waiting;
+    });
+
+    public void CancelAddonChange(string id) => Addons.Cancel(id);
+
+    /// <summary>The action gets a way to ask whether the server has a plugin loaded. One that was added since it started isn't.</summary>
+    T InUse<T>(string fileName, Func<Func<string, bool>, T> action)
+    {
+        var running = IsAlive();
+        bool Loaded(string name) { lock (_addedWhileRunning) return running && !_addedWhileRunning.Contains(name); }
+        try { return action(Loaded); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new UserError($"{fileName} could not be changed, because another program is using it or the folder can't be written to. Nothing was changed.");
+        }
+    }
+
+    void ApplyAddonChanges(bool report)
+    {
+        if (Addons.Changes.Length == 0) return;
+        foreach (var (ok, text) in Addons.Apply())
+            if (ok || report) Log.Add(ok ? "command" : "warn", text);
+    }
 
     public Sample[] History() { lock (_historyLock) return [.. _history]; }
 
@@ -116,6 +196,7 @@ public sealed class ServerInstance
         var java = await Java.FindAsync(_config.JavaPath, Java.NeededBy(jar));
         _folder.ClearFlags();
         _problem = null;
+        ApplyAddonChanges(report: true);
         Log.Poll();
         Log.Add("command", $"Starting {Path.GetFileName(jar)} with Java {java.Version} and {_config.MemoryMb} MB of memory");
 
@@ -204,6 +285,7 @@ public sealed class ServerInstance
     public void ForceStop()
     {
         if (!Status().CanForceStop || _process is null) throw new UserError("Try Stop first. Force stop is only for a server that has not stopped after 30 seconds.");
+        _forced = true;
         _process.Kill();
         Log.Add("warn", "The server was forced to stop.");
     }
@@ -222,12 +304,22 @@ public sealed class ServerInstance
         {
             var reply = (await _rcon.SendAsync(command, CommandTimeout)).TrimEnd();
             if (reply.Length > 0) Log.Add("reply", reply);
+            if (reply.Contains(SavedReply)) _savedUtc = DateTime.UtcNow;
             return reply;
         }
         catch (Exception e) when (e is IOException or TimeoutException or System.Net.Sockets.SocketException)
         {
             throw new UserError("The server did not answer. It may be busy or restarting. Check the log before sending the command again, because it may have run.");
         }
+    }
+
+    const string SavedReply = "Saved the game";
+
+    public async Task SaveAsync()
+    {
+        var reply = await CommandAsync("save-all");
+        if (!reply.Contains(SavedReply))
+            throw new UserError($"The server did not confirm the save. It answered: {(reply.Length == 0 ? "nothing" : reply)}");
     }
 
     /// <summary>Turns RCON on with a new random password. Only while the server is off, since it reads the file at start.</summary>
@@ -278,6 +370,8 @@ public sealed class ServerInstance
     public async Task TickAsync()
     {
         CheckAlive();
+        // Also here, so the changes are in place if something other than the panel starts the server next.
+        if (!_alive) ApplyAddonChanges(report: false);
         if (DateTime.UtcNow < _nextStats) return;
         _nextStats = DateTime.UtcNow + StatsEvery;
         Refresh();
@@ -326,7 +420,7 @@ public sealed class ServerInstance
         _process = process;
         _startedHere = startedHere;
         _alive = true;
-        _stopAsked = false;
+        _stopAsked = _forced = false;
         _problem = null;
         _ready = false;
         _nextRcon = _nextStats = default;
@@ -343,6 +437,7 @@ public sealed class ServerInstance
         var ran = DateTime.UtcNow - (_startedUtc ?? DateTime.UtcNow);
         var (asked, startedHere, wasReady) = (_stopAsked, _startedHere, _ready);
         Forget();
+        if (asked && !_forced && code is null or 0) _savedUtc = DateTime.UtcNow; // A normal stop saves everything.
         if (startedHere) Update(_config with { Pid = null, PidStartedUtc = null });
         if (asked || !startedHere || code is null or 0)
         {
@@ -374,6 +469,7 @@ public sealed class ServerInstance
         _process = null;
         _startedUtc = null;
         _alive = _ready = _stopAsked = _startedHere = false;
+        lock (_addedWhileRunning) _addedWhileRunning.Clear();
         (_cpu, _memory, _tps, _players, _rconProblem) = (null, null, null, null, null);
         _ = _rcon.DisconnectAsync();
     }

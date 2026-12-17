@@ -1,5 +1,29 @@
 # Changelog
 
+## v0.2.0
+
+Manage plugins and files from the panel, and see when your world was saved.
+
+**New**
+
+- **Plugins:** drop `.jar` files on the page to install or update them. If the server is running, updates and removals wait for the next restart.
+- **Nothing is deleted:** replaced and removed plugins go to a `_old` folder, and you can put them back.
+- **Helpful warnings** when a file is a Fabric mod, is damaged, or is installed twice. Fabric servers get a Mods page instead.
+- **Files:** browse the server folder, edit text files, upload and download.
+- **Earlier versions:** the panel keeps a copy before it changes a file, so you can go back.
+- **Passwords stay hidden** when you open `server.properties`, in case you are streaming.
+- **Save now** button, plus how often the world saves by itself and when the last backup was made.
+
+**Updating**
+
+Close the panel's black window, replace `SimpleRCON.exe` with the one below, and open it again. Your servers and settings stay as they are.
+
+**Good to know**
+
+- Windows may say the publisher is unknown, because the program isn't signed.
+- The panel still only works on the PC it runs on. Don't forward its port or the RCON port on your router.
+- Backups and schedules are next.
+
 ## v0.1.0
 
 The first version of Simple RCON, a control panel for Minecraft servers you host on your own PC.
