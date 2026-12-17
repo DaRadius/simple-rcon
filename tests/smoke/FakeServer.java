@@ -33,7 +33,9 @@ public class FakeServer {
             JarFile jar = new JarFile(f);
             plugins.add(jar);
             String yml = new String(jar.getInputStream(jar.getEntry("plugin.yml")).readAllBytes(), StandardCharsets.UTF_8);
-            log("Server thread", "INFO", "Loaded " + yml.replace("\n", " ").trim());
+            String name = yml.split("\n")[0].substring(6).trim(), version = yml.split("\n")[1].substring(9).trim();
+            if (name.equals("Broken")) log("Server thread", "ERROR", "Could not load plugin '" + f.getName() + "' in folder 'plugins'");
+            else log("Server thread", "INFO", "[" + name + "] Enabling " + name + " v" + version);
         }
 
         Path world = Path.of(p.getProperty("level-name", "world"));

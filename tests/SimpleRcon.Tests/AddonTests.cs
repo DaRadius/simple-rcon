@@ -55,7 +55,9 @@ public sealed class AddonTests : IDisposable
         Assert.True(Install("Kits", "3.0", running: true).Waiting);
         var reopened = new AddonFolder(_server, "plugins");
         Assert.Single(reopened.Changes);
-        Assert.All(reopened.Apply(), r => Assert.True(r.Ok, r.Text));
+        var (done, problems) = reopened.Apply();
+        Assert.Empty(problems);
+        Assert.Equal("Updated Kits from 1.0 to 3.0", Assert.Single(done).What);
         Assert.Equal(["Kits-3.0.jar"], Files());
         Assert.Equal(["Kits-1.0.jar", "Kits-2.0.jar"], Files("_old"));
         Assert.Empty(new AddonFolder(_server, "plugins").Changes);
@@ -95,10 +97,23 @@ public sealed class AddonTests : IDisposable
         Install("Kits", "1.0", running: true);
         Install("Kits", "2.0", running: true);
         using (new FileStream(Path.Combine(_server, "plugins", "Kits-1.0.jar"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-            Assert.False(Assert.Single(_addons.Apply()).Ok);
+            Assert.Single(_addons.Apply().Problems);
         Assert.Equal(["Kits-1.0.jar"], Files());
-        Assert.True(Assert.Single(_addons.Apply()).Ok);
+        Assert.Single(_addons.Apply().Done);
         Assert.Equal(["Kits-2.0.jar"], Files());
+    }
+
+    [Theory]
+    [InlineData(true, "[Kits] Enabling Kits v2.0")]
+    [InlineData(false, "[KitsExtra] Enabling KitsExtra v2.0")]
+    [InlineData(false, "[Kits] Enabling Kits v2.0", "Error occurred while enabling Kits v2.0 (Is it up to date?)", "[Kits] Disabling Kits v2.0")]
+    [InlineData(false, "Could not load plugin 'Kits-2.0.jar' in folder 'plugins'")]
+    public void The_log_shows_whether_a_plugin_started(bool started, params string[] log)
+    {
+        var outcome = new AddonOutcome("Kits", "1.0", "2.0", false);
+        Assert.Equal(started, outcome.Started(log, "plugins"));
+        Assert.Null(outcome.Started(log, "mods"));
+        Assert.Equal(started, Assert.Single(AddonReport.From([outcome], log, "plugins").Items).Ok);
     }
 
     [Theory]

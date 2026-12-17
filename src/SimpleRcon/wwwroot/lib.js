@@ -39,12 +39,12 @@ export async function api(path, { method = 'GET', body, file } = {}) {
   return data;
 }
 
-export function toast(text, bad = false) {
+export function toast(text, bad = false, ms = bad ? 12000 : 4000) {
   const note = el('p', { class: bad ? 'bad' : '' }, el('span', {}, text),
     el('button', { type: 'button', onclick: () => note.remove() }, 'Close'));
   $('toasts').append(note);
   while ($('toasts').childElementCount > 3) $('toasts').firstElementChild.remove();
-  setTimeout(() => note.remove(), bad ? 12000 : 4000);
+  setTimeout(() => note.remove(), ms);
 }
 
 /** Runs an action with its button disabled, and shows any problem. Returns true if it worked. */

@@ -150,6 +150,20 @@ async function leave(name) {
 }
 window.addEventListener('beforeunload', e => { if (current?.view.unsaved?.()) e.preventDefault(); });
 
+/** Says once, on any page, what a restart did to the plugins. */
+const told = new Set();
+function tellReports() {
+  for (const { id, name, addonReport: report } of servers) {
+    if (!report || told.has(`${id}:${report.id}`)) continue;
+    told.add(`${id}:${report.id}`);
+    if (Date.now() - report.id > 60000) continue; // Old news after opening the page later.
+    const bad = report.items.filter(i => !i.ok);
+    const good = report.items.filter(i => i.ok);
+    for (const item of bad) toast(`${name}: ${item.text}`, true);
+    if (good.length) toast(good.length <= 2 ? `${name}: ${good.map(i => i.text).join('. ')}` : `${name}: ${good.length} plugin changes are in place`, false, 12000);
+  }
+}
+
 function update() {
   drawSidebar();
   const s = find(current.id);
@@ -173,6 +187,7 @@ function listen(id) {
   source.addEventListener('status', e => {
     const first = servers === null;
     servers = JSON.parse(e.data);
+    tellReports();
     if (first || (current && current.id !== 'add' && !find(current.id))) show();
     if (current) update();
   });

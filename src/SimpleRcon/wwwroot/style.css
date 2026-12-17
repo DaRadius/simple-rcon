@@ -153,6 +153,9 @@ button.quiet { min-height: 32px; padding: 0 12px; background: none; color: var(-
 button.quiet:hover:not(:disabled) { color: var(--text); }
 .waiting { border-left: 4px solid var(--warn); background: var(--side); border-radius: 6px; padding: 16px 20px 8px; }
 .waiting .rows li:last-child { border-bottom: 0; }
+.report { border-left: 4px solid var(--good); background: var(--side); border-radius: 6px; padding: 16px 20px 8px; }
+.report.bad { border-color: var(--bad-fill); }
+.report .rows li:last-child { border-bottom: 0; }
 .waiting button { min-height: 32px; }
 summary { cursor: pointer; font: 600 18px var(--display); }
 details .hint { margin-top: 10px; }

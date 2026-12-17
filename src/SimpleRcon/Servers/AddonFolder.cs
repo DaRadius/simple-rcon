@@ -151,10 +151,10 @@ public sealed class AddonFolder
         Save();
     }
 
-    /// <summary>Makes the waiting changes. Call only while the server is off. Returns what happened, for the console.</summary>
-    public List<(bool Ok, string Text)> Apply()
+    /// <summary>Makes the waiting changes. Call only while the server is off. Returns what was done, and any problems.</summary>
+    public (List<AddonOutcome> Done, List<string> Problems) Apply()
     {
-        var report = new List<(bool, string)>();
+        var (done, problems) = (new List<AddonOutcome>(), new List<string>());
         lock (_lock)
         {
             foreach (var change in _changes.ToList())
@@ -166,15 +166,15 @@ public sealed class AddonFolder
                     Swap([.. change.OldFiles.Where(f => File.Exists(Path.Combine(_folder, f)))], upload, change.NewFile);
                     _changes.Remove(change);
                     Save();
-                    report.Add((true, change.NewFile is null ? $"Removed {change.Name} {change.OldVersion}" : $"Updated {change.Name} from {change.OldVersion} to {change.NewVersion}"));
+                    done.Add(new(change.Name, change.OldVersion, change.NewVersion, change.NewFile is null));
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 {
-                    report.Add((false, $"{change.Name} could not be changed yet: {e.Message}"));
+                    problems.Add($"{change.Name} could not be changed yet: {e.Message}");
                 }
             }
         }
-        return report;
+        return (done, problems);
     }
 
     string WaitingPath(string id, string fileName) => Path.Combine(_pending, $"{id}-{fileName}");
