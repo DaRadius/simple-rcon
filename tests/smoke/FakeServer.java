@@ -6,10 +6,12 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Properties;
+import java.util.jar.JarFile;
 
 /** Stands in for a Paper server in the smoke test: same files, ports, log format and RCON behaviour. */
 public class FakeServer {
     static PrintStream log;
+    static final java.util.List<JarFile> plugins = new java.util.ArrayList<>();
 
     static synchronized void log(String thread, String level, String text) {
         log.println("[" + LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss")) + "] [" + thread + "/" + level + "]: " + text);
@@ -24,6 +26,15 @@ public class FakeServer {
         if (Files.exists(latest)) Files.move(latest, Path.of("logs/old-" + System.nanoTime() + ".log"));
         log = new PrintStream(new FileOutputStream("logs/latest.log"), true, StandardCharsets.UTF_8);
         log("main", "INFO", "Fake server, memory " + Runtime.getRuntime().maxMemory() / 1048576 + " MB");
+
+        // Kept open like the real one, which is what stops Windows from moving them.
+        File[] jars = new File("plugins").listFiles((d, n) -> n.endsWith(".jar"));
+        if (jars != null) for (File f : jars) {
+            JarFile jar = new JarFile(f);
+            plugins.add(jar);
+            String yml = new String(jar.getInputStream(jar.getEntry("plugin.yml")).readAllBytes(), StandardCharsets.UTF_8);
+            log("Server thread", "INFO", "Loaded " + yml.replace("\n", " ").trim());
+        }
 
         Path world = Path.of(p.getProperty("level-name", "world"));
         Files.createDirectories(world);
@@ -90,6 +101,7 @@ public class FakeServer {
                 switch (body) {
                     case "list" -> reply(out, id, "There are \u00a7c2\u00a7r of a max of \u00a7c15\u00a7r players online: Steve, Alex");
                     case "tps" -> reply(out, id, "\u00a76TPS from last 1m, 5m, 15m: \u00a7a*20.0, \u00a7a19.8, \u00a7a19.5\n");
+                    case "save-all" -> reply(out, id, "Saving the game (this may take a moment!)Saved the game");
                     case "long" -> reply(out, id, "x".repeat(4096) + "y".repeat(4096) + "z".repeat(500));
                     case "stop" -> {
                         reply(out, id, "Stopping the server");
