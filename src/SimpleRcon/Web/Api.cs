@@ -33,6 +33,7 @@ public static class Api
         servers.MapPost("/{id}/start", async (ServerManager m, string id) => { await m.Get(id).StartAsync(); return Results.NoContent(); });
         servers.MapPost("/{id}/stop", async (ServerManager m, string id) => { await m.Get(id).StopAsync(); return Results.NoContent(); });
         servers.MapPost("/{id}/restart", async (ServerManager m, string id) => { await m.Get(id).RestartAsync(); return Results.NoContent(); });
+        servers.MapPost("/{id}/save", async (ServerManager m, string id) => { await m.Get(id).SaveAsync(); return Results.NoContent(); });
         servers.MapPost("/{id}/force-stop", (ServerManager m, string id) => { m.Get(id).ForceStop(); return Results.NoContent(); });
         servers.MapPost("/{id}/set-up-rcon", (ServerManager m, string id) => { m.SetUpRcon(id); return Results.NoContent(); });
         servers.MapPost("/{id}/command", async (ServerManager m, string id, CommandRequest r) =>

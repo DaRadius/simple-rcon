@@ -15,7 +15,8 @@ public sealed record ServerStatus(
     bool RconEnabled, bool RconConnected, string? RconProblem,
     int Online, int MaxPlayers, string[] Players,
     double[]? Tps, double? Cpu, long? Memory, DateTime? StartedUtc, bool CanForceStop,
-    string AddonKind, int WaitingForRestart);
+    string AddonKind, int WaitingForRestart,
+    double? AutosaveMinutes, DateTime? SavedUtc, ServerFolder.Backup? LastBackup);
 
 /// <summary>Looks after one server: starts and stops it, follows its log, and talks to it over RCON.</summary>
 public sealed class ServerInstance
@@ -41,7 +42,8 @@ public sealed class ServerInstance
     Process? _process;
     bool _startedHere;
     DateTime? _startedUtc;
-    bool _alive, _ready, _stopAsked;
+    DateTime? _savedUtc; // The last save the panel knows of. The server doesn't mention its automatic ones.
+    bool _alive, _ready, _stopAsked, _forced;
     volatile bool _removed;
     DateTime _stopAskedUtc;
     string? _problem, _rconProblem;
@@ -86,7 +88,8 @@ public sealed class ServerInstance
         _players?.Online ?? 0, _players?.Max ?? _details.MaxPlayers, _players?.Names ?? [],
         _tps, _cpu, _memory, _startedUtc,
         _alive && _process is not null && _stopAsked && DateTime.UtcNow - _stopAskedUtc > ForceStopAfter,
-        AddonKind, Addons.Changes.Length + WaitingNew);
+        AddonKind, Addons.Changes.Length + WaitingNew,
+        _details.AutosaveMinutes, _savedUtc, _details.LastBackup);
 
     // ------------------------------------------------------------------ plugins and mods
 
@@ -272,6 +275,7 @@ public sealed class ServerInstance
     public void ForceStop()
     {
         if (!Status().CanForceStop || _process is null) throw new UserError("Try Stop first. Force stop is only for a server that has not stopped after 30 seconds.");
+        _forced = true;
         _process.Kill();
         Log.Add("warn", "The server was forced to stop.");
     }
@@ -290,12 +294,22 @@ public sealed class ServerInstance
         {
             var reply = (await _rcon.SendAsync(command, CommandTimeout)).TrimEnd();
             if (reply.Length > 0) Log.Add("reply", reply);
+            if (reply.Contains(SavedReply)) _savedUtc = DateTime.UtcNow;
             return reply;
         }
         catch (Exception e) when (e is IOException or TimeoutException or System.Net.Sockets.SocketException)
         {
             throw new UserError("The server did not answer. It may be busy or restarting. Check the log before sending the command again, because it may have run.");
         }
+    }
+
+    const string SavedReply = "Saved the game";
+
+    public async Task SaveAsync()
+    {
+        var reply = await CommandAsync("save-all");
+        if (!reply.Contains(SavedReply))
+            throw new UserError($"The server did not confirm the save. It answered: {(reply.Length == 0 ? "nothing" : reply)}");
     }
 
     /// <summary>Turns RCON on with a new random password. Only while the server is off, since it reads the file at start.</summary>
@@ -396,7 +410,7 @@ public sealed class ServerInstance
         _process = process;
         _startedHere = startedHere;
         _alive = true;
-        _stopAsked = false;
+        _stopAsked = _forced = false;
         _problem = null;
         _ready = false;
         _nextRcon = _nextStats = default;
@@ -413,6 +427,7 @@ public sealed class ServerInstance
         var ran = DateTime.UtcNow - (_startedUtc ?? DateTime.UtcNow);
         var (asked, startedHere, wasReady) = (_stopAsked, _startedHere, _ready);
         Forget();
+        if (asked && !_forced && code is null or 0) _savedUtc = DateTime.UtcNow; // A normal stop saves everything.
         if (startedHere) Update(_config with { Pid = null, PidStartedUtc = null });
         if (asked || !startedHere || code is null or 0)
         {

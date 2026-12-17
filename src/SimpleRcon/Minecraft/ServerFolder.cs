@@ -1,7 +1,9 @@
+using System.Text.RegularExpressions;
+
 namespace SimpleRcon.Minecraft;
 
 /// <summary>What a server folder says about itself. Always read fresh: these files can change at any time.</summary>
-public sealed class ServerFolder(string path)
+public sealed partial class ServerFolder(string path)
 {
     public string Path { get; } = path;
 
@@ -11,7 +13,10 @@ public sealed class ServerFolder(string path)
     string In(params string[] parts) => System.IO.Path.Combine([Path, .. parts]);
 
     public sealed record Details(
-        int GamePort, bool RconEnabled, int RconPort, string RconPassword, int? VoicePort, string Level, int MaxPlayers);
+        int GamePort, bool RconEnabled, int RconPort, string RconPassword, int? VoicePort, string Level, int MaxPlayers,
+        double? AutosaveMinutes, Backup? LastBackup);
+
+    public sealed record Backup(string Name, DateTime TimeUtc);
 
     public Details Read()
     {
@@ -23,7 +28,9 @@ public sealed class ServerFolder(string path)
             p.GetValueOrDefault("rcon.password", ""),
             VoicePort(),
             p.GetValueOrDefault("level-name") is { Length: > 0 } level ? level : "world",
-            Number(p, "max-players", 20));
+            Number(p, "max-players", 20),
+            AutosaveMinutes(),
+            LastBackup());
     }
 
     int? VoicePort()
@@ -35,6 +42,31 @@ public sealed class ServerFolder(string path)
         }
         return null;
     }
+
+    [GeneratedRegex(@"^\s+autosave:\s*(-?\d+)", RegexOptions.Multiline)]
+    private static partial Regex BukkitAutosave();
+
+    [GeneratedRegex(@"^\s+auto-save-interval:\s*(-?\d+)", RegexOptions.Multiline)]
+    private static partial Regex PaperAutosave();
+
+    /// <summary>How often the worlds are saved. Zero means never, and null means the server doesn't say.</summary>
+    double? AutosaveMinutes()
+    {
+        // Paper's own setting wins if it has a number. Normally it says "default", which means Bukkit's.
+        var ticks = Find(PaperAutosave(), In("config", "paper-world-defaults.yml")) ?? Find(BukkitAutosave(), In("bukkit.yml"));
+        return ticks is null ? null : Math.Max(0, ticks.Value) / 1200.0;
+
+        static int? Find(Regex setting, string file)
+        {
+            try { return File.Exists(file) && setting.Match(File.ReadAllText(file)) is { Success: true } m && int.TryParse(m.Groups[1].Value, out var n) ? n : null; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+        }
+    }
+
+    Backup? LastBackup() => new[] { In("backups"), In("backups", "archive") }
+        .Where(Directory.Exists)
+        .SelectMany(folder => new DirectoryInfo(folder).EnumerateFiles("*.zip"))
+        .MaxBy(f => f.LastWriteTimeUtc) is { } newest ? new(newest.Name, newest.LastWriteTimeUtc) : null;
 
     static int Number(Dictionary<string, string> p, string key, int fallback) =>
         int.TryParse(p.GetValueOrDefault(key), out var value) ? value : fallback;

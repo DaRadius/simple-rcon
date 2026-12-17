@@ -58,6 +58,29 @@ public sealed class FileTests : IDisposable
     }
 
     [Fact]
+    public void Knows_how_often_worlds_save_and_the_newest_backup()
+    {
+        var server = new ServerFolder(_folder);
+        Assert.Null(server.Read().AutosaveMinutes);
+        Assert.Null(server.Read().LastBackup);
+
+        File.WriteAllText(In("bukkit.yml"), "settings:\n  x: 1\nticks-per:\n  animal-spawns: 400\n  autosave: 6000\n");
+        Directory.CreateDirectory(In("config"));
+        File.WriteAllText(In("config/paper-world-defaults.yml"), "chunks:\n  auto-save-interval: default\n");
+        Assert.Equal(5, server.Read().AutosaveMinutes);
+        File.WriteAllText(In("config/paper-world-defaults.yml"), "chunks:\n  auto-save-interval: 1200\n");
+        Assert.Equal(1, server.Read().AutosaveMinutes);
+
+        Directory.CreateDirectory(In("backups/archive"));
+        foreach (var (name, hour) in new[] { ("backups/a.zip", 1), ("backups/archive/b.zip", 3), ("backups/c.zip", 2), ("backups/d.zip.partial", 4) })
+        {
+            File.WriteAllText(In(name), "");
+            File.SetLastWriteTimeUtc(In(name), new(2026, 1, 1, hour, 0, 0, DateTimeKind.Utc));
+        }
+        Assert.Equal("b.zip", server.Read().LastBackup!.Name);
+    }
+
+    [Fact]
     public void Follows_the_log_through_split_lines_and_a_restart()
     {
         var log = new LogTail(In("latest.log"));

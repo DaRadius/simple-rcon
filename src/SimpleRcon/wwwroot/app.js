@@ -1,4 +1,4 @@
-import { $, el, api, run, confirm, setText, stateNames } from './lib.js';
+import { $, el, api, run, toast, confirm, setText, stateNames } from './lib.js';
 import { overview } from './overview.js';
 import { consolePage } from './console.js';
 import { files } from './files.js';
@@ -31,6 +31,7 @@ const header = (() => {
   const playersWarning = s => s.online ? `${s.online} ${s.online === 1 ? 'player' : 'players'} will be disconnected.` : 'Nobody is online.';
 
   const start = el('button', { type: 'button', class: 'primary', onclick: () => post(start, 'start').then(refresh) }, 'Start');
+  const save = el('button', { type: 'button', title: 'Saves the worlds and players now', onclick: async () => { if (await post(save, 'save')) toast('World saved'); } }, 'Save now');
   const restart = el('button', {
     type: 'button', onclick: async () => {
       const s = find(current.id);
@@ -49,7 +50,7 @@ const header = (() => {
       if (await confirm(`Force ${s.name} to stop?`, 'It has not stopped by itself. Anything since the last world save will be lost.', 'Force stop')) post(force, 'force-stop').then(refresh);
     },
   }, 'Force stop');
-  const node = [el('div', { class: 'title' }, title, el('div', { class: 'state' }, dot, state)), el('div', { class: 'buttons' }, start, restart, stop, force)];
+  const node = [el('div', { class: 'title' }, title, el('div', { class: 'state' }, dot, state)), el('div', { class: 'buttons' }, start, save, restart, stop, force)];
 
   function refresh() { const s = current && find(current.id); if (s) update(s); }
   function update(s) {
@@ -57,8 +58,8 @@ const header = (() => {
     dot.className = `dot ${s.state}`;
     setText(state, stateNames[s.state]);
     start.hidden = s.state !== 'stopped';
-    restart.hidden = stop.hidden = s.state === 'stopped';
-    restart.disabled = stop.disabled = s.state !== 'running';
+    save.hidden = restart.hidden = stop.hidden = s.state === 'stopped';
+    for (const b of [save, restart, stop]) b.disabled = s.state !== 'running';
     force.hidden = !s.canForceStop;
     const problem = !s.folderExists ? `The server folder was not found: ${s.folder}` : s.problem ?? s.rconProblem;
     $('problem').hidden = !problem;
