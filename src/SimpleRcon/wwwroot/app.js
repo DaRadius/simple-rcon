@@ -1,9 +1,15 @@
 import { $, el, api, run, confirm, setText, stateNames } from './lib.js';
 import { overview } from './overview.js';
 import { consolePage } from './console.js';
+import { plugins } from './plugins.js';
 import { settings, addServer } from './settings.js';
 
-const pages = { overview: ['Overview', overview], console: ['Console', consolePage], settings: ['Settings', settings] };
+const pages = {
+  overview: [() => 'Overview', overview],
+  console: [() => 'Console', consolePage],
+  plugins: [s => (s.addonKind === 'mods' ? 'Mods' : 'Plugins'), plugins],
+  settings: [() => 'Settings', settings],
+};
 
 let servers = null;
 let current = null; // { id, name, view } for the open page
@@ -76,7 +82,7 @@ document.addEventListener('keydown', e => {
 
 let drawnSidebar = '';
 function drawSidebar() {
-  const key = JSON.stringify([current?.id, current?.name, servers.map(s => [s.id, s.name, s.state])]);
+  const key = JSON.stringify([current?.id, current?.name, servers.map(s => [s.id, s.name, s.state, s.addonKind, s.waitingForRestart])]);
   if (key === drawnSidebar) return;
   drawnSidebar = key;
   const s = find(current?.id);
@@ -86,7 +92,8 @@ function drawSidebar() {
     ...servers.map(server => el('a', { href: link(server.id, s ? current.name : 'overview') }, dot(server), el('span', { class: 'name' }, server.name))),
     el('a', { href: '#/add', class: 'add' }, '+ Add server'));
   $('nav').replaceChildren(...(s ? Object.entries(pages).map(([name, [label]]) =>
-    el('a', { href: link(s.id, name), 'aria-current': name === current.name ? 'page' : null }, label)) : []));
+    el('a', { href: link(s.id, name), 'aria-current': name === current.name ? 'page' : null }, label(s),
+      name === 'plugins' && s.waitingForRestart > 0 && el('span', { class: 'count', title: 'Changes that need a restart' }, s.waitingForRestart))) : []));
 }
 
 // ---------------------------------------------------------------- pages
@@ -113,7 +120,7 @@ function show() {
   current = { id, name: page, view };
   $('page').replaceChildren(...view.node);
   $('header').replaceChildren(...(s ? header.node : []));
-  document.title = s ? `${s.name} – ${pages[page][0]}` : 'Add a server';
+  document.title = s ? `${s.name} – ${pages[page][0](s)}` : 'Add a server';
   if (s) { try { localStorage.setItem('server', s.id); } catch { /* Not essential. */ } }
   else $('problem').hidden = true;
   update();
@@ -148,6 +155,9 @@ function listen(id) {
   });
   source.addEventListener('log', e => current?.view.onLog?.(JSON.parse(e.data)));
 }
+
+// A file dropped beside a drop zone would otherwise open in place of the panel.
+for (const type of ['dragover', 'drop']) window.addEventListener(type, e => e.preventDefault());
 
 window.addEventListener('hashchange', show);
 api('/about').then(about => setText($('version'), `Version ${about.version}`)).catch(() => {});

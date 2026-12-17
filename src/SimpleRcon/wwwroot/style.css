@@ -141,6 +141,23 @@ main { display: flex; flex-direction: column; gap: 20px; min-width: 0; min-heigh
 .entry input:focus-visible { outline-offset: -2px; }
 .entry button { margin: 4px; }
 
+/* lists of plugins and files */
+.drop { display: flex; align-items: center; justify-content: center; gap: 16px; flex-wrap: wrap; padding: 26px 20px; border: 2px dashed var(--line); border-radius: 6px; background: var(--side); }
+.drop.over { border-color: var(--accent); background: #14c8b41a; }
+.rows { list-style: none; margin: 10px 0 0; padding: 0; }
+.rows li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.rows .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rows small { display: block; color: var(--muted); font-size: 14px; }
+.version-tag { margin-left: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
+button.quiet { min-height: 32px; padding: 0 12px; background: none; color: var(--muted); }
+button.quiet:hover:not(:disabled) { color: var(--text); }
+.waiting { border-left: 4px solid var(--warn); background: var(--side); border-radius: 6px; padding: 16px 20px 8px; }
+.waiting .rows li:last-child { border-bottom: 0; }
+.waiting button { min-height: 32px; }
+summary { cursor: pointer; font: 600 18px var(--display); }
+details .hint { margin-top: 10px; }
+.count { float: right; min-width: 22px; padding: 0 6px; border-radius: 4px; background: var(--warn); color: #241a05; font-weight: 600; font-size: 13px; line-height: 22px; text-align: center; }
+
 /* forms */
 .form { max-width: 620px; display: grid; gap: 20px; }
 .field { display: grid; gap: 6px; }
