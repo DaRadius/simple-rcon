@@ -10,6 +10,7 @@ public static class Api
     public sealed record AddRequest(string Name, string Folder, int MemoryMb);
     public sealed record ChangeRequest(string Name, int MemoryMb, string? JavaPath, bool AutoStart, bool RestartAfterCrash);
     public sealed record CommandRequest(string Command);
+    public sealed record BrowseRequest(string Kind, string? Title, string? Start);
     public sealed record SaveRequest(string Text, string? Version, bool Overwrite);
 
     public static void ConfigureJson(JsonSerializerOptions json) =>
@@ -18,7 +19,16 @@ public static class Api
     public static void Map(WebApplication app, JsonSerializerOptions json)
     {
         var api = app.MapGroup("/api");
-        api.MapGet("/about", () => new { name = "Simple RCON", version = AppInfo.Version });
+        api.MapGet("/about", () => new { name = "Simple RCON", version = AppInfo.Version, canBrowse = Picker.Available });
+        api.MapPost("/browse", async (BrowseRequest r) => new
+        {
+            path = r.Kind switch
+            {
+                "folder" => await Picker.ChooseAsync(true, r.Title ?? "Choose a folder", r.Start),
+                "java" => await Picker.ChooseAsync(false, "Choose java.exe", r.Start, ("Java", "java.exe;javaw.exe")),
+                _ => throw new UserError("The panel can't open that kind of window."),
+            },
+        });
 
         var servers = api.MapGroup("/servers");
         servers.MapGet("", (ServerManager m) => m.All.Select(s => s.Status()));
