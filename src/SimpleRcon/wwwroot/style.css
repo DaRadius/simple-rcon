@@ -151,6 +151,11 @@ main { display: flex; flex-direction: column; gap: 20px; min-width: 0; min-heigh
 .version-tag { margin-left: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
 button.quiet { min-height: 32px; padding: 0 12px; background: none; color: var(--muted); }
 button.quiet:hover:not(:disabled) { color: var(--text); }
+a.button.quiet { min-height: 32px; padding: 0 12px; background: none; color: var(--muted); font-size: 15px; }
+a.button.quiet:hover { color: var(--text); }
+/* Red like Stop, but quieter, so it stands out without shouting in a long list. */
+button.quiet.danger { color: var(--bad); }
+button.quiet.danger:hover:not(:disabled) { color: var(--bad); border-color: var(--bad-fill); }
 .waiting { border-left: 4px solid var(--warn); background: var(--side); border-radius: 6px; padding: 16px 20px 8px; }
 .waiting .rows li:last-child { border-bottom: 0; }
 .report { border-left: 4px solid var(--good); background: var(--side); border-radius: 6px; padding: 16px 20px 8px; }
@@ -211,8 +216,17 @@ dialog::backdrop { background: #000a; }
 dialog p { margin: 10px 0 22px; color: var(--muted); }
 dialog .buttons { justify-content: flex-end; }
 .toasts { position: fixed; right: 24px; bottom: 24px; display: grid; gap: 8px; width: min(420px, calc(100vw - 48px)); z-index: 10; }
-.toasts p { display: flex; gap: 12px; align-items: start; justify-content: space-between; background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 6px; padding: 12px 14px; box-shadow: 0 8px 24px #000a; }
+.toasts p { position: relative; overflow: hidden; display: flex; gap: 12px; align-items: start; justify-content: space-between; background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 6px; padding: 12px 14px 15px; box-shadow: 0 8px 24px #000a; transform-origin: right bottom; transition: transform .18s ease-out, box-shadow .18s ease-out; }
 .toasts p.bad { border-left-color: var(--bad-fill); }
+.toasts p:hover, .toasts p:focus-within { transform: scale(1.03); box-shadow: 0 12px 32px #000c; }
+.toasts .time { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--accent); transform-origin: left; animation: toast-time linear forwards; }
+.toasts p.bad .time { background: var(--bad-fill); }
+.toasts p:hover .time, .toasts p:focus-within .time { animation-play-state: paused; }
+@keyframes toast-time { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) {
+  .toasts p { transition: none; }
+  .toasts p:hover, .toasts p:focus-within { transform: none; }
+}
 .toasts button { min-height: 0; padding: 0; border: 0; background: none; color: var(--muted); }
 
 @media (max-width: 800px) {

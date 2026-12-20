@@ -39,12 +39,20 @@ export async function api(path, { method = 'GET', body, file } = {}) {
   return data;
 }
 
-export function toast(text, bad = false, ms = bad ? 12000 : 4000) {
-  const note = el('p', { class: bad ? 'bad' : '' }, el('span', {}, text),
-    el('button', { type: 'button', onclick: () => note.remove() }, 'Close'));
+/**
+ * A short message in the corner. The line along its bottom shows how long it stays. Pointing at it,
+ * or moving into it with the keyboard, holds it until you move away, so there is time to read it.
+ * Problems stay a little longer than good news.
+ */
+export function toast(text, bad = false, ms = bad ? 8000 : 5000) {
+  const time = el('span', { class: 'time', 'aria-hidden': 'true' });
+  time.style.animationDuration = `${ms}ms`;
+  const note = el('p', { class: bad ? 'bad' : '', role: bad ? 'alert' : null },
+    el('span', {}, text), el('button', { type: 'button', onclick: () => note.remove() }, 'Close'), time);
+  // The line running out is what removes it, so holding the line holds the message.
+  time.addEventListener('animationend', () => note.remove());
   $('toasts').append(note);
   while ($('toasts').childElementCount > 3) $('toasts').firstElementChild.remove();
-  setTimeout(() => note.remove(), ms);
 }
 
 /** Runs an action with its button disabled, and shows any problem. Returns true if it worked. */
