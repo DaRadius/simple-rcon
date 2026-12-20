@@ -215,10 +215,19 @@ dialog { width: min(440px, calc(100vw - 32px)); background: var(--card); color: 
 dialog::backdrop { background: #000a; }
 dialog p { margin: 10px 0 22px; color: var(--muted); }
 dialog .buttons { justify-content: flex-end; }
+dialog #confirm-hint { margin: -12px 0 14px; color: var(--warn); }
+/* Fills from left to right while held. */
+dialog button.hold { background: linear-gradient(to right, var(--bad-fill) var(--fill, 0%), transparent var(--fill, 0%)); color: var(--text); border-color: var(--bad-fill); touch-action: none; user-select: none; -webkit-user-select: none; }
+dialog button.hold:hover { border-color: var(--bad); }
+.with-browse { display: flex; gap: 8px; }
+.with-browse input { flex: 1; min-width: 0; }
+.folder-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.folder-line code { font: 14px var(--mono); color: var(--text); overflow-wrap: anywhere; }
 .toasts { position: fixed; right: 24px; bottom: 24px; display: grid; gap: 8px; width: min(420px, calc(100vw - 48px)); z-index: 10; }
 .toasts p { position: relative; overflow: hidden; display: flex; gap: 12px; align-items: start; justify-content: space-between; background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 6px; padding: 12px 14px 15px; box-shadow: 0 8px 24px #000a; transform-origin: right bottom; transition: transform .18s ease-out, box-shadow .18s ease-out; }
 .toasts p.bad { border-left-color: var(--bad-fill); }
 .toasts p:hover, .toasts p:focus-within { transform: scale(1.03); box-shadow: 0 12px 32px #000c; }
+.toasts p.leaving { pointer-events: none; }
 .toasts .time { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--accent); transform-origin: left; animation: toast-time linear forwards; }
 .toasts p.bad .time { background: var(--bad-fill); }
 .toasts p:hover .time, .toasts p:focus-within .time { animation-play-state: paused; }

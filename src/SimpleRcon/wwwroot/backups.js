@@ -1,4 +1,4 @@
-import { el, api, run, toast, confirm, ask, setText, size, when } from './lib.js';
+import { el, api, run, toast, confirm, ask, setText, size, when, canBrowse } from './lib.js';
 
 const groups = [
   ['archive', 'Archived', () => 'Kept until you delete them.'],
@@ -30,6 +30,26 @@ export function backups(server) {
     },
   }, 'Archive…');
   const intro = el('p', { class: 'hint' });
+  const where = el('code');
+  const setFolder = path => api(`${path_}/folder`, { method: 'PUT', body: { path } });
+  const path_ = path;
+  const change = el('button', {
+    type: 'button', class: 'quiet',
+    onclick: () => run(change, async () => {
+      let chosen;
+      if (await canBrowse()) ({ path: chosen } = await api('/browse', { method: 'POST', body: { kind: 'folder', title: 'Choose where to keep backups', start: data?.folder } }));
+      else chosen = (await ask({ title: 'Where should backups go?', fields: [{ name: 'path', label: 'Folder', value: data?.folder, required: true }], yes: 'Use this folder' }))?.path;
+      if (!chosen) return;
+      await setFolder(chosen);
+      toast('New backups will go to the chosen folder. The ones made before stay where they are, and are still listed here.');
+      await load();
+    }),
+  }, 'Change…');
+  const reset = el('button', {
+    type: 'button', class: 'quiet',
+    onclick: () => run(reset, async () => { await setFolder(null); toast('New backups will go to the server\'s backups folder.'); await load(); }),
+  }, 'Use the default');
+  const folderLine = el('p', { class: 'folder-line hint' }, el('span', {}, 'Saved in'), where, change, reset);
   const phase = el('span');
   const bar = el('progress', { max: '100' });
   const job = el('div', { class: 'job', role: 'status', hidden: true }, phase, bar);
@@ -41,7 +61,7 @@ export function backups(server) {
     const remove = el('button', {
       type: 'button', class: 'quiet danger', 'aria-label': `Delete ${title}`,
       onclick: async () => {
-        if (!await confirm('Delete this backup?', `${b.name} will be deleted for good.`, 'Delete backup')) return;
+        if (!await confirm('Delete this backup?', `${b.name} will be deleted for good.`, 'Delete backup', { hold: true })) return;
         if (await run(remove, () => api(`${path}?name=${q(b.name)}`, { method: 'DELETE' }))) { toast('Backup deleted'); load(); }
       },
     }, 'Delete');
@@ -82,7 +102,9 @@ export function backups(server) {
   }
 
   function drawIntro() {
-    const free = data?.free != null ? ` ${size(data.free)} is free on this drive.` : '';
+    setText(where, data?.folder ?? '');
+    reset.hidden = data?.isDefault ?? true;
+    const free = data?.free != null ? ` ${size(data.free)} is free where they are saved.` : '';
     setText(intro, (status.state === 'running'
       ? 'Players stay online. Saving pauses while the files are copied.'
       : status.state === 'stopped' ? 'The server is offline, so its files are copied as they are.'
@@ -93,7 +115,7 @@ export function backups(server) {
   load();
 
   return {
-    node: [el('div', { class: 'tools' }, now, archive), intro, job, list],
+    node: [el('div', { class: 'tools' }, now, archive), intro, folderLine, job, list],
     update(s) {
       status = s;
       const busy = Boolean(s.job) || s.state === 'starting' || s.state === 'stopping';

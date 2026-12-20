@@ -45,13 +45,13 @@ const header = (() => {
   const stop = el('button', {
     type: 'button', class: 'danger', onclick: async () => {
       const s = find(current.id);
-      if (await confirm(`Stop ${s.name}?`, `${playersWarning(s)} The world is saved, and the server stays off until you start it.`, 'Stop')) post(stop, 'stop').then(refresh);
+      if (await confirm(`Stop ${s.name}?`, `${playersWarning(s)} The world is saved, and the server stays off until you start it.`, 'Stop', { hold: true })) post(stop, 'stop').then(refresh);
     },
   }, 'Stop');
   const force = el('button', {
     type: 'button', class: 'danger', onclick: async () => {
       const s = find(current.id);
-      if (await confirm(`Force ${s.name} to stop?`, 'It has not stopped by itself. Anything since the last world save will be lost.', 'Force stop')) post(force, 'force-stop').then(refresh);
+      if (await confirm(`Force ${s.name} to stop?`, 'It has not stopped by itself. Anything since the last world save will be lost.', 'Force stop', { hold: true })) post(force, 'force-stop').then(refresh);
     },
   }, 'Force stop');
   const node = [el('div', { class: 'title' }, title, el('div', { class: 'state' }, dot, state)), el('div', { class: 'buttons' }, start, save, restart, stop, force)];

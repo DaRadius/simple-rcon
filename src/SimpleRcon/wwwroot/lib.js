@@ -48,11 +48,30 @@ export function toast(text, bad = false, ms = bad ? 8000 : 5000) {
   const time = el('span', { class: 'time', 'aria-hidden': 'true' });
   time.style.animationDuration = `${ms}ms`;
   const note = el('p', { class: bad ? 'bad' : '', role: bad ? 'alert' : null },
-    el('span', {}, text), el('button', { type: 'button', onclick: () => note.remove() }, 'Close'), time);
+    el('span', {}, text), el('button', { type: 'button' }, 'Close'), time);
   // The line running out is what removes it, so holding the line holds the message.
-  time.addEventListener('animationend', () => note.remove());
+  time.addEventListener('animationend', () => leave(note));
+  note.querySelector('button').onclick = () => leave(note);
   $('toasts').append(note);
-  while ($('toasts').childElementCount > 3) $('toasts').firstElementChild.remove();
+  if (!calm()) note.animate([{ opacity: 0, transform: 'translateX(24px)' }, { opacity: 1, transform: 'none' }], { duration: 200, easing: 'ease-out' });
+  const showing = [...$('toasts').querySelectorAll('p:not(.leaving)')];
+  for (const old of showing.slice(0, -3)) leave(old);
+}
+
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** Fades a message out and closes the gap it leaves, so the others slide into place. */
+function leave(note) {
+  if (note.classList.contains('leaving')) return;
+  note.classList.add('leaving');
+  const fade = note.animate(calm() ? [{ opacity: 1 }, { opacity: 0 }] : [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(24px)' }],
+    { duration: calm() ? 120 : 200, easing: 'ease-in', fill: 'forwards' });
+  fade.finished
+    .then(() => calm() ? null : note.animate(
+      [{ height: `${note.offsetHeight}px` }, { height: '0px', marginTop: '-8px', paddingTop: '0px', paddingBottom: '0px', borderWidth: '0px' }],
+      { duration: 160, easing: 'ease-out', fill: 'forwards' }).finished)
+    .catch(() => {})
+    .finally(() => note.remove());
 }
 
 /** Runs an action with its button disabled, and shows any problem. Returns true if it worked. */
@@ -63,18 +82,96 @@ export async function run(button, action) {
   finally { if (button) button.disabled = false; }
 }
 
-export function confirm(title, text, yes) {
+const HOLD_MS = 1000;
+
+/**
+ * Asks before doing something. With hold, the button has to be held down (mouse, touch, Space or
+ * Enter) while it fills, so a stray click can't stop a server or delete something.
+ */
+export function confirm(title, text, yes, { hold = false } = {}) {
   const dialog = $('confirm');
+  const button = $('confirm-yes');
+  const hint = $('confirm-hint');
   $('confirm-title').textContent = title;
   $('confirm-text').textContent = text;
-  $('confirm-yes').textContent = yes;
+  button.textContent = hold ? `Hold to ${yes.charAt(0).toLowerCase()}${yes.slice(1)}` : yes;
+  button.classList.toggle('hold', hold);
+  button.style.setProperty('--fill', '0%');
+  hint.hidden = true;
+
+  let progress = 0;
+  let frame = 0;
+  let pressed = false;
+  const show = () => button.style.setProperty('--fill', `${progress * 100}%`);
+
+  function press(e) {
+    if (e.type === 'keydown' && (e.repeat || (e.key !== ' ' && e.key !== 'Enter'))) return;
+    e.preventDefault();
+    if (e.pointerId !== undefined) button.setPointerCapture(e.pointerId);
+    pressed = true;
+    hint.hidden = true;
+    cancelAnimationFrame(frame);
+    const start = performance.now() - progress * HOLD_MS;
+    const fill = now => {
+      progress = Math.min(1, (now - start) / HOLD_MS);
+      show();
+      if (progress >= 1) dialog.close('yes');
+      else frame = requestAnimationFrame(fill);
+    };
+    frame = requestAnimationFrame(fill);
+  }
+
+  function release(e) {
+    if (!pressed || (e.type === 'keyup' && e.key !== ' ' && e.key !== 'Enter')) return;
+    pressed = false;
+    if (progress >= 1) return;
+    cancelAnimationFrame(frame);
+    hint.hidden = false;
+    // Let go too soon: the fill drains back, quickly.
+    const from = progress;
+    const start = performance.now();
+    const drain = now => {
+      progress = Math.max(0, from - (now - start) / 300);
+      show();
+      if (progress > 0) frame = requestAnimationFrame(drain);
+    };
+    frame = requestAnimationFrame(drain);
+  }
+
+  for (const [type, handler] of [['pointerdown', press], ['keydown', press], ['pointerup', release], ['pointercancel', release], ['keyup', release]])
+    button[`on${type}`] = hold ? handler : null;
+  // Without hold, a click is enough. With it, a click alone only explains what to do.
+  button.onclick = hold ? e => { e.preventDefault(); if (progress === 0) hint.hidden = false; } : () => dialog.close('yes');
+
   return new Promise(resolve => {
-    $('confirm-yes').onclick = () => dialog.close('yes');
     $('confirm-no').onclick = () => dialog.close('no');
-    dialog.onclose = () => resolve(dialog.returnValue === 'yes');
+    dialog.onclose = () => { cancelAnimationFrame(frame); resolve(dialog.returnValue === 'yes'); };
     dialog.returnValue = '';
     dialog.showModal();
+    if (hold) $('confirm-no').focus();
   });
+}
+
+let browsing = null;
+/** Whether the panel can open Windows' own window to choose a folder or file. */
+export const canBrowse = () => (browsing ??= api('/about').then(a => Boolean(a.canBrowse)).catch(() => false));
+
+/**
+ * A path box with a Browse button that opens Windows' own window to choose, starting from the path
+ * already typed. Typing a path still works.
+ */
+export function withBrowse(input, kind, title) {
+  const button = el('button', {
+    type: 'button', hidden: true,
+    onclick: () => run(button, async () => {
+      const { path } = await api('/browse', { method: 'POST', body: { kind, title, start: input.value } });
+      if (!path) return;
+      input.value = path;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }),
+  }, 'Browse…');
+  canBrowse().then(yes => { button.hidden = !yes; });
+  return el('div', { class: 'with-browse' }, input, button);
 }
 
 export const gb = bytes => `${(bytes / 2 ** 30).toFixed(1)} GB`;
