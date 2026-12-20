@@ -151,6 +151,11 @@ main { display: flex; flex-direction: column; gap: 20px; min-width: 0; min-heigh
 .version-tag { margin-left: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
 button.quiet { min-height: 32px; padding: 0 12px; background: none; color: var(--muted); }
 button.quiet:hover:not(:disabled) { color: var(--text); }
+a.button.quiet { min-height: 32px; padding: 0 12px; background: none; color: var(--muted); font-size: 15px; }
+a.button.quiet:hover { color: var(--text); }
+/* Red like Stop, but quieter, so it stands out without shouting in a long list. */
+button.quiet.danger { color: var(--bad); }
+button.quiet.danger:hover:not(:disabled) { color: var(--bad); border-color: var(--bad-fill); }
 .waiting { border-left: 4px solid var(--warn); background: var(--side); border-radius: 6px; padding: 16px 20px 8px; }
 .waiting .rows li:last-child { border-bottom: 0; }
 .report { border-left: 4px solid var(--good); background: var(--side); border-radius: 6px; padding: 16px 20px 8px; }

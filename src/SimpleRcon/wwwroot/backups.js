@@ -39,7 +39,7 @@ export function backups(server) {
     const title = b.label ?? when(b.timeUtc);
     const restore = el('button', { type: 'button', class: 'quiet', 'aria-label': `Restore ${title}`, onclick: () => putBack(b, restore) }, 'Restore');
     const remove = el('button', {
-      type: 'button', class: 'quiet', 'aria-label': `Delete ${title}`,
+      type: 'button', class: 'quiet danger', 'aria-label': `Delete ${title}`,
       onclick: async () => {
         if (!await confirm('Delete this backup?', `${b.name} will be deleted for good.`, 'Delete backup')) return;
         if (await run(remove, () => api(`${path}?name=${q(b.name)}`, { method: 'DELETE' }))) { toast('Backup deleted'); load(); }
@@ -48,7 +48,7 @@ export function backups(server) {
     return el('li', {},
       el('div', { class: 'grow' }, el('strong', {}, title), el('small', {}, [b.label && when(b.timeUtc), size(b.size)].filter(Boolean).join(', '))),
       restore,
-      el('a', { class: 'get', href: `/api${path}/download?name=${q(b.name)}`, download: b.name, 'aria-label': `Download ${title}` }, 'Download'),
+      el('a', { class: 'button quiet', href: `/api${path}/download?name=${q(b.name)}`, download: b.name, 'aria-label': `Download ${title}` }, 'Download'),
       remove);
   }
 

@@ -114,7 +114,7 @@ export function schedules(server) {
       act(s.enabled ? 'Pause' : 'Resume', () => api(path, { method: 'POST', body: { ...s, enabled: !s.enabled } })),
       act('Delete', async () => {
         if (await confirm('Delete this schedule?', describe(s), 'Delete schedule')) await api(`${path}/${s.id}`, { method: 'DELETE' });
-      }));
+      }, { class: 'quiet danger' }));
   }
 
   function draw(items) {
