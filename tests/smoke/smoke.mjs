@@ -2,7 +2,7 @@
 //   node tests/smoke/smoke.mjs <path to SimpleRCON or SimpleRCON.exe>
 // Needs Node 20+ and a JDK. --keep leaves everything running, to look at in a browser.
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, copyFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, copyFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -284,7 +284,9 @@ try {
     const s = await until('the backup', async () => { const s = await status(a); return !s.job && s.jobResult && Date.now() - s.jobResult.id < 30000 && s; }, 60);
     assert.ok(s.jobResult.ok, s.jobResult.text);
     const list = await ok(`/servers/${a}/backups`);
-    assert.equal(list.folder, elsewhere);
+    // Windows may write the same folder in its short form (RUNNER~1) or its long one, so compare the real paths.
+    assert.equal(realpathSync.native(list.folder), realpathSync.native(elsewhere));
+    assert.equal(list.isDefault, false);
     assert.equal(list.backups.length, before + 1);
     assert.equal(readdirSync(elsewhere).filter(f => f.endsWith('.zip')).length, 1);
     assert.match(readFileSync(join(elsewhere, 'backup.log'), 'utf8'), /Backup OK/);
