@@ -190,7 +190,7 @@ public sealed class BackupTests : IDisposable
             Assert.True(File.Exists(Path.Combine(elsewhere, made.Name)));
             Assert.True(Directory.Exists(In("backups")), "the lock stays with the server, shared with the backup script");
             string[] both = [elsewhere, Backups.Folder(_server)];
-            Assert.Equal([first, made.Name].Order(), Backups.List(both).Select(b => b.Name).Order());
+            Assert.Equal(new[] { first, made.Name }.Order(), Backups.List(both).Select(b => b.Name).Order());
             Assert.Equal(made.Name, new SimpleRcon.Minecraft.ServerFolder(_server).Read(both).LastBackup!.Name);
             Write("main/region/r.0.0.mca", "changed");
             using (Backups.Lock(_server)) Backups.Restore(_server, "main", Backups.PathOf(both, made.Name), true, false, new Job("restore"));
