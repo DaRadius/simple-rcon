@@ -131,22 +131,19 @@ public static partial class Backups
                 foreach (var (file, relative) in files)
                 {
                     ct.ThrowIfCancellationRequested();
-                    FileStream source;
-                    // Some plugin databases are locked by the running server. They are left out and listed.
-                    try { source = new(file.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16); }
-                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                    // Some plugin databases are locked by the running server, either the whole file or only
+                    // part of it, in which case reading fails halfway. So each file is read in full before
+                    // anything goes into the zip, and one that can't be read is left out and listed.
+                    using var copy = ReadWhole(file, folder);
+                    if (copy is null)
                     {
                         skipped.Add(relative);
                         job.Count(file.Length);
                         continue;
                     }
-                    using (source)
-                    {
-                        var entry = zip.CreateEntry(relative, CompressionLevel.Fastest);
-                        if (file.LastWriteTime.Year is >= 1980 and < 2108) entry.LastWriteTime = file.LastWriteTime;
-                        using var target = entry.Open();
-                        source.CopyTo(target);
-                    }
+                    var entry = zip.CreateEntry(relative, CompressionLevel.Fastest);
+                    if (file.LastWriteTime.Year is >= 1980 and < 2108) entry.LastWriteTime = file.LastWriteTime;
+                    using (var target = entry.Open()) copy.CopyTo(target);
                     job.Count(file.Length);
                     count++;
                 }
@@ -154,6 +151,30 @@ public static partial class Backups
         }
         finally { File.Delete(temp); }
         return new(name, count, new FileInfo(Path.Combine(folder, name)).Length, skipped);
+    }
+
+    const long InMemory = 64L << 20;
+
+    /// <summary>A full copy of the file to read from, or null if the server has some of it locked.</summary>
+    static Stream? ReadWhole(FileInfo file, string spare)
+    {
+        Stream? copy = null;
+        try
+        {
+            using var source = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16);
+            // Big files are copied to a spare file on the same drive, rather than kept in memory.
+            copy = source.Length <= InMemory ? new MemoryStream((int)source.Length)
+                : new FileStream(Path.Combine(spare, $".copy-{Guid.NewGuid():N}.partial"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1 << 16, FileOptions.DeleteOnClose);
+            source.CopyTo(copy);
+            copy.Position = 0;
+            return copy;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            copy?.Dispose();
+            if (e is IOException && new DriveInfo(Path.GetPathRoot(Path.GetFullPath(spare))!).AvailableFreeSpace < file.Length) throw;
+            return null;
+        }
     }
 
     static List<(FileInfo File, string Relative)> Collect(string server, string level)

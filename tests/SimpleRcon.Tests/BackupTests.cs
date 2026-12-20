@@ -158,4 +158,36 @@ public sealed class BackupTests : IDisposable
         using var db = new FileStream(In("plugins/Kits/config.yml"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         Assert.Equal(["plugins/Kits/config.yml"], Make().Skipped);
     }
+
+    [Theory]
+    [InlineData(1000)]
+    [InlineData(70 << 20)] // Bigger than what is read into memory.
+    public void Files_with_only_part_locked_are_left_out_too(int size)
+    {
+        // LuckPerms' database: it can be opened, but reading stops at the locked part.
+        if (!OperatingSystem.IsWindows()) return;
+        File.WriteAllBytes(In("plugins/LuckPerms/luckperms-h2-v2.mv.db"), new byte[size]);
+        using var db = new FileStream(In("plugins/LuckPerms/luckperms-h2-v2.mv.db"), FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+        db.Lock(size / 2, size / 2);
+        var made = Make();
+        Assert.Equal(["plugins/LuckPerms/luckperms-h2-v2.mv.db"], made.Skipped);
+        using var zip = ZipFile.OpenRead(Backups.PathOf(_server, made.Name));
+        Assert.Null(zip.GetEntry("plugins/LuckPerms/luckperms-h2-v2.mv.db"));
+        Assert.Equal("world", new StreamReader(zip.GetEntry("main/region/r.0.0.mca")!.Open()).ReadToEnd());
+        Assert.Empty(Directory.GetFiles(Backups.Folder(_server), ".copy-*"));
+    }
+
+    [Fact]
+    public void Big_files_are_copied_whole()
+    {
+        var big = new byte[70 << 20];
+        new Random(1).NextBytes(big);
+        File.WriteAllBytes(In("main/region/r.1.1.mca"), big);
+        var made = Make();
+        using var zip = ZipFile.OpenRead(Backups.PathOf(_server, made.Name));
+        using var read = new MemoryStream();
+        zip.GetEntry("main/region/r.1.1.mca")!.Open().CopyTo(read);
+        Assert.True(big.AsSpan().SequenceEqual(read.ToArray()));
+        Assert.Empty(Directory.GetFiles(Backups.Folder(_server), ".copy-*"));
+    }
 }
