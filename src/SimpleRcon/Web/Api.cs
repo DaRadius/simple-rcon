@@ -10,6 +10,7 @@ public static class Api
     public sealed record AddRequest(string Name, string Folder, int MemoryMb);
     public sealed record ChangeRequest(string Name, int MemoryMb, string? JavaPath, bool AutoStart, bool RestartAfterCrash);
     public sealed record CommandRequest(string Command);
+    public sealed record FolderRequest(string? Path);
     public sealed record BrowseRequest(string Kind, string? Title, string? Start);
     public sealed record SaveRequest(string Text, string? Version, bool Overwrite);
 
@@ -85,6 +86,11 @@ public static class Api
             return Results.NoContent();
         });
         servers.MapDelete("/{id}/backups", (ServerManager m, string id, string name) => { m.Get(id).DeleteBackup(name); return Results.NoContent(); });
+        servers.MapPut("/{id}/backups/folder", (ServerManager m, string id, FolderRequest r) =>
+        {
+            m.Get(id).SetBackupFolder(r.Path);
+            return Results.NoContent();
+        });
         servers.MapGet("/{id}/backups/download", (ServerManager m, string id, string name) =>
         {
             var (content, file) = m.Get(id).DownloadBackup(name);

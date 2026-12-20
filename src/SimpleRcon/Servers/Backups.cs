@@ -45,8 +45,9 @@ public static partial class Backups
     // server.properties holds the ports and RCON password, so a backup of another server would break this one.
     static readonly string[] RestoredFiles = ["whitelist.json", "ops.json", "banned-players.json", "banned-ips.json", "bukkit.yml", "spigot.yml"];
 
+    /// <summary>The server's own backups folder: where backups go unless another is chosen, and where the lock is.</summary>
     public static string Folder(string server) => Path.Combine(server, "backups");
-    static string ArchiveFolder(string server) => Path.Combine(Folder(server), "archive");
+    static string ArchiveFolder(string root) => Path.Combine(root, "archive");
 
     [GeneratedRegex(@"^(Backup|Archive)-(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})(?:-(.+))?\.zip$", RegexOptions.IgnoreCase)]
     private static partial Regex Named();
@@ -54,11 +55,13 @@ public static partial class Backups
     [GeneratedRegex(@"[^A-Za-z0-9 _-]")]
     private static partial Regex NotAllowed();
 
-    public static BackupFile[] List(string server)
+    /// <param name="roots">The folders backups are kept in: the chosen one first, then any earlier one.</param>
+    public static BackupFile[] List(IEnumerable<string> roots)
     {
         IEnumerable<BackupFile> In(string folder, bool archived) => !Directory.Exists(folder) ? []
             : new DirectoryInfo(folder).EnumerateFiles("*.zip").Select(f => Describe(f, archived));
-        return [.. In(Folder(server), false).Concat(In(ArchiveFolder(server), true)).OrderByDescending(b => b.TimeUtc)];
+        return [.. roots.SelectMany(r => In(r, false).Concat(In(ArchiveFolder(r), true)))
+            .DistinctBy(b => b.Name).OrderByDescending(b => b.TimeUtc)];
     }
 
     static BackupFile Describe(FileInfo file, bool archived)
@@ -72,15 +75,15 @@ public static partial class Backups
         return new(file.Name, kind, null, file.Length, time);
     }
 
-    public static string PathOf(string server, string name)
+    public static string PathOf(IEnumerable<string> roots, string name)
     {
         if (SafePath.IsFileName(name) && name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-            foreach (var folder in new[] { Folder(server), ArchiveFolder(server) })
+            foreach (var folder in roots.SelectMany(r => new[] { r, ArchiveFolder(r) }))
                 if (File.Exists(Path.Combine(folder, name))) return Path.Combine(folder, name);
         throw new UserError($"The backup {name} isn't there any more.");
     }
 
-    public static void Delete(string server, string name) => File.Delete(PathOf(server, name));
+    public static void Delete(IEnumerable<string> roots, string name) => File.Delete(PathOf(roots, name));
 
     /// <summary>The same lock file the backup script uses, so the two never run at once.</summary>
     public static FileStream Lock(string server)
@@ -90,30 +93,32 @@ public static partial class Backups
         catch (IOException) { throw new UserError("Another backup is running right now, perhaps an automatic one. Try again in a minute."); }
     }
 
-    public static void WriteLog(string server, string line)
+    public static void WriteLog(string root, string line)
     {
-        try { File.AppendAllText(Path.Combine(Folder(server), "backup.log"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  {line}{Environment.NewLine}"); }
+        try { File.AppendAllText(Path.Combine(root, "backup.log"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  {line}{Environment.NewLine}"); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     /// <summary>Zips the server. Call while holding <see cref="Lock"/>, with saving paused if the server is running.</summary>
     /// <param name="kind">auto, manual, before-restore or archive.</param>
-    public static MadeBackup Make(string server, string level, string kind, string? label, Job job, CancellationToken ct = default)
+    /// <param name="root">Where to put it. The server's own backups folder if not given.</param>
+    public static MadeBackup Make(string server, string level, string kind, string? label, Job job, string? root = null, CancellationToken ct = default)
     {
+        root ??= Folder(server);
         var stamp = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss", CultureInfo.InvariantCulture);
         string folder, name;
         if (kind == "archive")
         {
             var clean = Regex.Replace(NotAllowed().Replace(label ?? "", "").Trim(), @"\s+", "-");
             if (clean.Length > 50) clean = clean[..50].TrimEnd('-');
-            (folder, name) = (ArchiveFolder(server), clean.Length > 0 ? $"Archive-{stamp}-{clean}.zip" : $"Archive-{stamp}.zip");
+            (folder, name) = (ArchiveFolder(root), clean.Length > 0 ? $"Archive-{stamp}-{clean}.zip" : $"Archive-{stamp}.zip");
         }
-        else (folder, name) = (Folder(server), $"Backup-{stamp}-{kind}.zip");
+        else (folder, name) = (root, $"Backup-{stamp}-{kind}.zip");
         Directory.CreateDirectory(folder);
         if (File.Exists(Path.Combine(folder, name))) throw new UserError("A backup was made this same second. Try again.");
 
         // Left by a backup that was interrupted. Nothing else can be writing one while the lock is held.
-        foreach (var dir in new[] { Folder(server), ArchiveFolder(server) })
+        foreach (var dir in new[] { root, ArchiveFolder(root) })
             if (Directory.Exists(dir)) foreach (var part in Directory.GetFiles(dir, "*.zip.partial")) File.Delete(part);
 
         var files = Collect(server, level);
@@ -199,9 +204,10 @@ public static partial class Backups
     }
 
     /// <summary>Deletes the oldest automatic backups, keeping the newest. Returns the names it deleted.</summary>
-    public static List<string> Rotate(string server, int keep)
+    public static List<string> Rotate(string root, int keep)
     {
-        var old = new DirectoryInfo(Folder(server)).GetFiles("Backup-*-auto.zip").OrderByDescending(f => f.Name).Skip(keep).ToList();
+        if (!Directory.Exists(root)) return [];
+        var old = new DirectoryInfo(root).GetFiles("Backup-*-auto.zip").OrderByDescending(f => f.Name).Skip(keep).ToList();
         foreach (var file in old) file.Delete();
         return [.. old.Select(f => f.Name)];
     }
@@ -211,10 +217,13 @@ public static partial class Backups
     /// over the current ones, and nothing else is removed, so plugin versions and anything left out of the
     /// backup (such as a locked database) stay as they are. Call with the server off, holding <see cref="Lock"/>.
     /// </summary>
-    public static string Restore(string server, string level, string name, bool worlds, bool settings, Job job)
+    public static string Restore(string server, string level, string zipPath, bool worlds, bool settings, Job job)
     {
-        using var zip = ZipFile.OpenRead(PathOf(server, name));
+        var name = Path.GetFileName(zipPath);
+        using var zip = ZipFile.OpenRead(zipPath);
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(server));
+        // Inside the server folder, so the worlds can be moved into place rather than copied.
+        Directory.CreateDirectory(Folder(server));
         var temp = Path.Combine(Folder(server), $".restoring-{Guid.NewGuid():N}"[..20]);
         var tempFull = Path.GetFullPath(temp) + Path.DirectorySeparatorChar;
 
@@ -293,7 +302,7 @@ public static partial class Backups
         catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException) { return null; }
     }
 
-    public static long? FreeSpaceFor(string server) => FreeSpace(server);
+    public static long? FreeSpaceFor(string folder) => FreeSpace(folder);
 
     public static string Size(long bytes) => bytes >= 1L << 30 ? $"{bytes / (double)(1L << 30):0.0} GB" : $"{Math.Max(1, bytes >> 20)} MB";
 }

@@ -24,6 +24,7 @@ public sealed class BackupTests : IDisposable
 
     public void Dispose() => Directory.Delete(_server, recursive: true);
 
+    string[] Roots => [Backups.Folder(_server)];
     string In(string path) => Path.Combine(_server, path);
     void Write(string path, string text)
     {
@@ -41,19 +42,19 @@ public sealed class BackupTests : IDisposable
     string Restore(string name, bool worlds, bool settings)
     {
         using var held = Backups.Lock(_server);
-        return Backups.Restore(_server, "main", name, worlds, settings, new Job("restore"));
+        return Backups.Restore(_server, "main", Backups.PathOf(Roots, name), worlds, settings, new Job("restore"));
     }
 
     [Fact]
     public void Backs_up_worlds_and_settings_but_not_caches_logs_or_locks()
     {
         var made = Make();
-        using var zip = ZipFile.OpenRead(Backups.PathOf(_server, made.Name));
+        using var zip = ZipFile.OpenRead(Backups.PathOf(Roots, made.Name));
         Assert.Equal(
             ["main/region/r.0.0.mca", "main_nether/region/r.0.0.mca", "plugins/Kits.jar", "plugins/Kits/config.yml", "plugins/LuckPerms/simple-rcon-backup.json.gz", "server.properties", "whitelist.json"],
             zip.Entries.Select(e => e.FullName).Order(StringComparer.Ordinal));
         Assert.Matches(@"^Backup-\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d-manual\.zip$", made.Name);
-        Assert.Equal("manual", Assert.Single(Backups.List(_server)).Kind);
+        Assert.Equal("manual", Assert.Single(Backups.List(Roots)).Kind);
         Assert.Empty(Directory.GetFiles(Backups.Folder(_server), "*.partial"));
     }
 
@@ -63,7 +64,7 @@ public sealed class BackupTests : IDisposable
         var made = Make("archive", "  Before the finale! ");
         Assert.EndsWith("-Before-the-finale.zip", made.Name);
         Assert.True(File.Exists(In($"backups/archive/{made.Name}")));
-        var listed = Assert.Single(Backups.List(_server));
+        var listed = Assert.Single(Backups.List(Roots));
         Assert.Equal(("archive", "Before the finale"), (listed.Kind, listed.Label));
     }
 
@@ -74,8 +75,8 @@ public sealed class BackupTests : IDisposable
         foreach (var name in new[] { "backups/Backup-2026-01-01_00-00-00-auto.zip", "backups/Backup-2026-01-02_00-00-00-auto.zip",
             "backups/Backup-2026-01-03_00-00-00-auto.zip", "backups/Backup-2026-01-01_00-00-00-manual.zip", "backups/archive/Archive-2026-01-01_00-00-00.zip" })
             Write(name, "");
-        Assert.Equal(["Backup-2026-01-01_00-00-00-auto.zip"], Backups.Rotate(_server, 2));
-        Assert.Equal(4, Backups.List(_server).Length);
+        Assert.Equal(["Backup-2026-01-01_00-00-00-auto.zip"], Backups.Rotate(Backups.Folder(_server), 2));
+        Assert.Equal(4, Backups.List(Roots).Length);
     }
 
     [Fact]
@@ -148,7 +149,7 @@ public sealed class BackupTests : IDisposable
         using (Backups.Lock(_server))
             Assert.Contains("Another backup", Assert.Throws<UserError>(() => Backups.Lock(_server)).Message);
         foreach (var name in new[] { "../server.properties", "x.txt", "nope.zip" })
-            Assert.Throws<UserError>(() => Backups.PathOf(_server, name));
+            Assert.Throws<UserError>(() => Backups.PathOf(Roots, name));
     }
 
     [Fact]
@@ -171,10 +172,31 @@ public sealed class BackupTests : IDisposable
         db.Lock(size / 2, size / 2);
         var made = Make();
         Assert.Equal(["plugins/LuckPerms/luckperms-h2-v2.mv.db"], made.Skipped);
-        using var zip = ZipFile.OpenRead(Backups.PathOf(_server, made.Name));
+        using var zip = ZipFile.OpenRead(Backups.PathOf(Roots, made.Name));
         Assert.Null(zip.GetEntry("plugins/LuckPerms/luckperms-h2-v2.mv.db"));
         Assert.Equal("world", new StreamReader(zip.GetEntry("main/region/r.0.0.mca")!.Open()).ReadToEnd());
         Assert.Empty(Directory.GetFiles(Backups.Folder(_server), ".copy-*"));
+    }
+
+    [Fact]
+    public void Backups_can_go_to_another_folder_and_earlier_ones_still_count()
+    {
+        var first = Make().Name;
+        var elsewhere = Directory.CreateTempSubdirectory("simple-rcon-elsewhere-").FullName;
+        try
+        {
+            MadeBackup made;
+            using (Backups.Lock(_server)) made = Backups.Make(_server, "main", "auto", null, new Job("backup"), elsewhere);
+            Assert.True(File.Exists(Path.Combine(elsewhere, made.Name)));
+            Assert.True(Directory.Exists(In("backups")), "the lock stays with the server, shared with the backup script");
+            string[] both = [elsewhere, Backups.Folder(_server)];
+            Assert.Equal([first, made.Name].Order(), Backups.List(both).Select(b => b.Name).Order());
+            Assert.Equal(made.Name, new SimpleRcon.Minecraft.ServerFolder(_server).Read(both).LastBackup!.Name);
+            Write("main/region/r.0.0.mca", "changed");
+            using (Backups.Lock(_server)) Backups.Restore(_server, "main", Backups.PathOf(both, made.Name), true, false, new Job("restore"));
+            Assert.Equal("world", Read("main/region/r.0.0.mca"));
+        }
+        finally { Directory.Delete(elsewhere, recursive: true); }
     }
 
     [Fact]
@@ -184,7 +206,7 @@ public sealed class BackupTests : IDisposable
         new Random(1).NextBytes(big);
         File.WriteAllBytes(In("main/region/r.1.1.mca"), big);
         var made = Make();
-        using var zip = ZipFile.OpenRead(Backups.PathOf(_server, made.Name));
+        using var zip = ZipFile.OpenRead(Backups.PathOf(Roots, made.Name));
         using var read = new MemoryStream();
         zip.GetEntry("main/region/r.1.1.mca")!.Open().CopyTo(read);
         Assert.True(big.AsSpan().SequenceEqual(read.ToArray()));

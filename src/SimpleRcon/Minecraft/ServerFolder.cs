@@ -18,7 +18,8 @@ public sealed partial class ServerFolder(string path)
 
     public sealed record Backup(string Name, DateTime TimeUtc);
 
-    public Details Read()
+    /// <param name="backupFolders">Where its backups are kept. The server's own backups folder if not given.</param>
+    public Details Read(IEnumerable<string>? backupFolders = null)
     {
         var p = ServerProperties.Read(PropertiesPath);
         return new(
@@ -30,7 +31,7 @@ public sealed partial class ServerFolder(string path)
             p.GetValueOrDefault("level-name") is { Length: > 0 } level ? level : "world",
             Number(p, "max-players", 20),
             AutosaveMinutes(),
-            LastBackup());
+            LastBackup(backupFolders ?? [In("backups")]));
     }
 
     int? VoicePort()
@@ -63,7 +64,7 @@ public sealed partial class ServerFolder(string path)
         }
     }
 
-    Backup? LastBackup() => new[] { In("backups"), In("backups", "archive") }
+    static Backup? LastBackup(IEnumerable<string> folders) => folders.SelectMany(f => new[] { f, System.IO.Path.Combine(f, "archive") })
         .Where(Directory.Exists)
         .SelectMany(folder => new DirectoryInfo(folder).EnumerateFiles("*.zip"))
         .MaxBy(f => f.LastWriteTimeUtc) is { } newest ? new(newest.Name, newest.LastWriteTimeUtc) : null;
