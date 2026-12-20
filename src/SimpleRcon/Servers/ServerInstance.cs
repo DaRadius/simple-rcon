@@ -603,7 +603,7 @@ public sealed partial class ServerInstance
     ServerFolder.Details ReadDetails()
     {
         _jar = _folder.FindJar();
-        return _folder.Read();
+        return _folder.Read(BackupRoots);
     }
 
     /// <summary>The server was taken off the list. It keeps running, but the panel lets go of it.</summary>

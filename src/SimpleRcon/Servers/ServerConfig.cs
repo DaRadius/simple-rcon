@@ -19,4 +19,7 @@ public sealed record ServerConfig
     public DateTime? PidStartedUtc { get; init; }
 
     public Schedule[] Schedules { get; init; } = [];
+
+    /// <summary>Where backups go. Null means the backups folder inside the server folder.</summary>
+    public string? BackupFolder { get; init; }
 }

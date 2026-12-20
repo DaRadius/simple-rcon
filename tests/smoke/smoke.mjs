@@ -2,7 +2,7 @@
 //   node tests/smoke/smoke.mjs <path to SimpleRCON or SimpleRCON.exe>
 // Needs Node 20+ and a JDK. --keep leaves everything running, to look at in a browser.
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, copyFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, copyFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -103,6 +103,7 @@ try {
     await openPanel();
     for (const path of ['/', '/app.js', '/lib.js', '/overview.js', '/console.js', '/plugins.js', '/files.js', '/settings.js', '/style.css', '/icon.svg'])
       assert.equal((await fetch(base + path)).status, 200, path);
+    assert.equal(typeof (await ok('/about')).canBrowse, 'boolean');
   });
 
   await step('requests from other websites are refused', async () => {
@@ -270,6 +271,28 @@ try {
 
     await ok(`/servers/${a}/backups?label=${encodeURIComponent('Before the finale!')}`, 'POST');
     await until('the archive', async () => (await ok(`/servers/${a}/backups`)).backups.find(b => b.kind === 'archive' && b.label === 'Before the finale'));
+  });
+
+  await step('backups can go to another folder, and earlier ones stay listed', async () => {
+    const elsewhere = join(root, 'backups elsewhere');
+    mkdirSync(elsewhere);
+    assert.match((await call(`/servers/${a}/backups/folder`, 'PUT', { path: join(live, 'plugins') })).data.error, /outside the server folder/);
+    assert.match((await call(`/servers/${a}/backups/folder`, 'PUT', { path: 'relative' })).data.error, /full folder path/);
+    await ok(`/servers/${a}/backups/folder`, 'PUT', { path: elsewhere });
+    const before = (await ok(`/servers/${a}/backups`)).backups.length;
+    await ok(`/servers/${a}/backups`, 'POST');
+    const s = await until('the backup', async () => { const s = await status(a); return !s.job && s.jobResult && Date.now() - s.jobResult.id < 30000 && s; }, 60);
+    assert.ok(s.jobResult.ok, s.jobResult.text);
+    const list = await ok(`/servers/${a}/backups`);
+    // Windows may write the same folder in its short form (RUNNER~1) or its long one, so compare the real paths.
+    assert.equal(realpathSync.native(list.folder), realpathSync.native(elsewhere));
+    assert.equal(list.isDefault, false);
+    assert.equal(list.backups.length, before + 1);
+    assert.equal(readdirSync(elsewhere).filter(f => f.endsWith('.zip')).length, 1);
+    assert.match(readFileSync(join(elsewhere, 'backup.log'), 'utf8'), /Backup OK/);
+    assert.equal((await status(a)).lastBackup.name, readdirSync(elsewhere).find(f => f.endsWith('.zip')));
+    await ok(`/servers/${a}/backups/folder`, 'PUT', { path: null });
+    assert.equal((await ok(`/servers/${a}/backups`)).isDefault, true);
   });
 
   await step('a backup is restored only while offline, and can be undone', async () => {

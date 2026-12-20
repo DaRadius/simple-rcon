@@ -1,8 +1,9 @@
-import { el, api, run, toast, confirm } from './lib.js';
+import { el, api, run, toast, confirm, withBrowse } from './lib.js';
 
 function field(label, hint, input, unit) {
   input.id = 'f-' + label.toLowerCase().replaceAll(' ', '-');
-  const control = unit ? el('div', { class: 'with-unit' }, input, unit) : input;
+  // A box that sits inside something, such as a Browse button, brings that along.
+  const control = unit ? el('div', { class: 'with-unit' }, input, unit) : input.parentElement ?? input;
   return el('div', { class: 'field' }, el('label', { for: input.id }, label), control, hint && el('small', {}, hint));
 }
 
@@ -36,7 +37,7 @@ export function settings(server, { reload }) {
   },
   field('Name', null, name),
   field('Memory', 'Used the next time the server starts. Leave enough for Windows and your other servers.', memory, 'GB'),
-  field('Java path', 'Leave this empty to use the Java that suits the server jar.', java),
+  (withBrowse(java, 'java', 'Choose java.exe'), field('Java path', 'Leave this empty to use the Java that suits the server jar. Or choose java.exe in a Java folder, such as C:\\Program Files\\Eclipse Adoptium\\jdk-25\\bin.', java)),
   check('Start with the panel', 'Starts this server when Simple RCON opens.', autoStart),
   check('Start again after a crash', 'Only if it ran for at least a minute, so a broken server does not keep restarting.', restart),
   el('div', {}, save));
@@ -54,7 +55,7 @@ export function settings(server, { reload }) {
   const remove = el('button', {
     type: 'button', class: 'danger',
     onclick: async () => {
-      if (!await confirm(`Remove ${server.name}?`, 'This only takes it off the list. The server folder, its worlds and a running server are left alone.', 'Remove server')) return;
+      if (!await confirm(`Remove ${server.name}?`, 'This only takes it off the list. The server folder, its worlds and a running server are left alone.', 'Remove server', { hold: true })) return;
       if (await run(remove, () => api(`/servers/${server.id}`, { method: 'DELETE' }))) { toast('Server removed from the panel'); reload(); }
     },
   }, 'Remove server');
@@ -83,7 +84,7 @@ export function addServer({ open }) {
   el('h1', {}, 'Add a server'),
   el('p', { class: 'hint' }, 'Add a server that is already on this PC. Nothing in its folder changes.'),
   field('Name', null, name),
-  field('Server folder', 'The folder with server.properties in it. In File Explorer, right-click the folder and choose Copy as path.', folder),
+  (withBrowse(folder, 'folder', 'Choose the server folder'), field('Server folder', 'The folder with server.properties in it.', folder)),
   field('Memory', null, memory, 'GB'),
   el('div', {}, add));
   return { node: [form], update() {} };

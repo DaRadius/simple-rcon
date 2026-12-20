@@ -16,10 +16,52 @@ public sealed partial class ServerInstance
     /// <summary>Whether anyone has played since the last automatic backup. Unknown counts as yes.</summary>
     volatile bool _playersSeen = true;
 
+    /// <summary>Where new backups go.</summary>
+    string BackupRoot => _config.BackupFolder ?? Backups.Folder(_config.Folder);
+
+    /// <summary>Where backups are found: the chosen folder, and the server's own, which may still have older ones.</summary>
+    string[] BackupRoots => [.. new[] { BackupRoot, Backups.Folder(_config.Folder) }.Distinct(SamePath)];
+
+    static StringComparer SamePath => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
+    /// <summary>Chooses where backups go. Null or the server's own backups folder means the default.</summary>
+    public void SetBackupFolder(string? path)
+    {
+        if (_job is not null) throw new UserError("Wait for the backup or restore to finish.");
+        string? chosen = null;
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            path = path.Trim().Trim('"');
+            if (!Path.IsPathFullyQualified(path)) throw new UserError(@"Enter the full folder path, such as D:\Minecraft backups.");
+            path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+            var server = Path.TrimEndingDirectorySeparator(Path.GetFullPath(_config.Folder));
+            if (!SamePath.Equals(path, Backups.Folder(server)))
+            {
+                if (SamePath.Equals(path, server) || path.StartsWith(server + Path.DirectorySeparatorChar, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                    throw new UserError("Choose a folder outside the server folder, or use the default. Backups inside it could end up in the next backup.");
+                if (!Directory.Exists(path)) throw new UserError($"That folder was not found: {path}");
+                try
+                {
+                    var test = Path.Combine(path, $".simple-rcon-test-{Guid.NewGuid():N}");
+                    File.WriteAllText(test, "");
+                    File.Delete(test);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    throw new UserError("The panel can't save files in that folder. Choose another one.");
+                }
+                chosen = path;
+            }
+        }
+        Update(_config with { BackupFolder = chosen });
+        Refresh();
+    }
+
     JobStatus? JobNow => _job is { } job ? new(job.Kind, job.Phase, job.Percent) : null;
 
     public object ListBackups() =>
-        new { backups = Backups.List(_config.Folder), free = Backups.FreeSpaceFor(_config.Folder), keep = KeepAutomatic };
+        new { backups = Backups.List(BackupRoots), free = Backups.FreeSpaceFor(BackupRoot), keep = KeepAutomatic,
+            folder = BackupRoot, isDefault = _config.BackupFolder is null };
 
     public void StartBackup(string? label) =>
         _ = RunJobAsync(label is null ? "backup" : "archive", job => BackupCoreAsync(job, label is null ? "manual" : "archive", label));
@@ -27,7 +69,7 @@ public sealed partial class ServerInstance
     public void StartRestore(string name, bool worlds, bool settings)
     {
         if (!worlds && !settings) throw new UserError("Choose what to restore.");
-        Backups.PathOf(_config.Folder, name);
+        Backups.PathOf(BackupRoots, name);
         if (IsAlive()) throw new UserError("Stop the server first. A backup can only be restored while the server is offline.");
         _ = RunJobAsync("restore", job => RestoreCoreAsync(job, name, worlds, settings));
     }
@@ -35,11 +77,11 @@ public sealed partial class ServerInstance
     public void DeleteBackup(string name)
     {
         if (_job is not null) throw new UserError("Wait for the backup or restore to finish.");
-        Backups.Delete(_config.Folder, name);
+        Backups.Delete(BackupRoots, name);
     }
 
     public (Stream Content, string Name) DownloadBackup(string name) =>
-        (new FileStream(Backups.PathOf(_config.Folder, name), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), name);
+        (new FileStream(Backups.PathOf(BackupRoots, name), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), name);
 
     /// <summary>Starts a backup or restore. Throws at once if one is already running.</summary>
     Task<JobResult> RunJobAsync(string kind, Func<Job, Task<string>> work)
@@ -93,7 +135,8 @@ public sealed partial class ServerInstance
                 await ExportPermissionsAsync(job);
             }
 
-            var made = await Task.Run(() => Backups.Make(_config.Folder, _details.Level, kind, label, job));
+            var made = await Task.Run(() => Backups.Make(_config.Folder, _details.Level, kind, label, job, BackupRoot));
+            Refresh(); // So Overview shows it as the last backup straight away.
             if (paused)
             {
                 paused = false;
@@ -101,22 +144,22 @@ public sealed partial class ServerInstance
             }
 
             var where = kind == "archive" ? "archive\\" : "";
-            Backups.WriteLog(_config.Folder, $"Backup OK: {where}{made.Name} ({made.Files} files, {made.Size / 1048576.0:0.0} MB, {clock.Elapsed.TotalSeconds:0}s, {(running ? $"server running, {online} online" : "server stopped")}, by Simple RCON)");
+            Backups.WriteLog(BackupRoot, $"Backup OK: {where}{made.Name} ({made.Files} files, {made.Size / 1048576.0:0.0} MB, {clock.Elapsed.TotalSeconds:0}s, {(running ? $"server running, {online} online" : "server stopped")}, by Simple RCON)");
             var text = $"Backed up as {made.Name} ({Backups.Size(made.Size)}).";
             if (made.Skipped.Count > 0)
             {
                 var list = string.Join(", ", made.Skipped.Take(3)) + (made.Skipped.Count > 3 ? $" and {made.Skipped.Count - 3} more" : "");
                 text += $" {made.Skipped.Count} {(made.Skipped.Count == 1 ? "file was" : "files were")} in use by the server and left out: {list}.";
-                Backups.WriteLog(_config.Folder, $"  Note: skipped {made.Skipped.Count} file(s) locked by the server: {list}");
+                Backups.WriteLog(BackupRoot, $"  Note: skipped {made.Skipped.Count} file(s) locked by the server: {list}");
             }
             if (kind == "auto")
-                foreach (var removed in Backups.Rotate(_config.Folder, KeepAutomatic))
-                    Backups.WriteLog(_config.Folder, $"Removed old automatic backup {removed}");
+                foreach (var removed in Backups.Rotate(BackupRoot, KeepAutomatic))
+                    Backups.WriteLog(BackupRoot, $"Removed old automatic backup {removed}");
             return text;
         }
         catch (Exception e)
         {
-            Backups.WriteLog(_config.Folder, $"Backup FAILED: {e.Message}");
+            Backups.WriteLog(BackupRoot, $"Backup FAILED: {e.Message}");
             throw;
         }
         finally
@@ -162,11 +205,11 @@ public sealed partial class ServerInstance
         if (IsAlive()) throw new UserError("Stop the server first. A backup can only be restored while the server is offline.");
         // So a restore can be undone: restoring this one puts everything back as it was.
         job.Next("Backing up the server as it is now");
-        var before = await Task.Run(() => Backups.Make(_config.Folder, _details.Level, "before-restore", null, job));
-        Backups.WriteLog(_config.Folder, $"Backup OK: {before.Name} (before restoring {name}, by Simple RCON)");
+        var before = await Task.Run(() => Backups.Make(_config.Folder, _details.Level, "before-restore", null, job, BackupRoot));
+        Backups.WriteLog(BackupRoot, $"Backup OK: {before.Name} (before restoring {name}, by Simple RCON)");
         if (IsAlive()) throw new UserError("The server was started during the restore, so nothing was changed.");
-        var text = await Task.Run(() => Backups.Restore(_config.Folder, _details.Level, name, worlds, settings, job));
-        Backups.WriteLog(_config.Folder, $"Restored {name} (by Simple RCON)");
+        var text = await Task.Run(() => Backups.Restore(_config.Folder, _details.Level, Backups.PathOf(BackupRoots, name), worlds, settings, job));
+        Backups.WriteLog(BackupRoot, $"Restored {name} (by Simple RCON)");
         return $"{text} The server as it was before is saved as {before.Name}.";
     }
 

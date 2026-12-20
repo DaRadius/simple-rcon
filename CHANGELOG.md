@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.3.2
+
+- **Choose where backups go.** On the Backups page, press Change to pick a folder, such as another drive. Backups made before stay where they are and are still listed. The default is still the server's own backups folder.
+- **Browse buttons** open the normal Windows window to choose the backup folder, the Java path, or a server folder when you add one. Typing a path still works.
+- **Hold to confirm** for Stop, Force stop, and deleting a backup, schedule or server. Hold the button (or Space) while it fills. Letting go early cancels it.
+- Messages in the corner now slide in and fade out smoothly, and the others move up to fill the gap.
+
+To update, close the panel's black window, replace `SimpleRCON.exe` with the one below, and open it again.
+
 ## v0.3.1
 
 - **Fixed:** a backup could fail on a running server because of the LuckPerms database, which the server locks while it runs. Files like that are now left out and listed, and the backup carries on. Permissions are still saved, through a LuckPerms export.
