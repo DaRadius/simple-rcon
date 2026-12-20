@@ -19,9 +19,10 @@ export function schedules(server) {
   const empty = el('p', { class: 'hint' }, 'No schedules yet. Add one below.');
 
   // ---------------------------------------------------------------- the form
-  const field = (label, control, hint) => {
-    control.id ||= `s-${label.toLowerCase().replaceAll(' ', '-')}`;
-    return el('div', { class: 'field' }, el('label', { for: control.id }, label), control, hint && el('small', {}, hint));
+  /** input is the control the label names, when it sits inside a wrapper such as a unit. */
+  const field = (label, control, hint, input = control) => {
+    input.id ||= `s-${label.toLowerCase().replaceAll(' ', '-')}`;
+    return el('div', { class: 'field' }, el('label', { for: input.id }, label), control, hint && el('small', {}, hint));
   };
   const action = el('select', {}, el('option', { value: 'restart' }, 'Restart the server'), el('option', { value: 'backup' }, 'Back up'), el('option', { value: 'command' }, 'Run a command'));
   const command = el('input', { type: 'text', spellcheck: 'false', autocomplete: 'off', maxlength: '1400', placeholder: 'say Remember to vote!' });
@@ -38,15 +39,11 @@ export function schedules(server) {
   const heading = el('h2', {}, 'Add a schedule');
 
   const commandRow = field('Command', command);
-  const hoursRow = field('Every', el('div', { class: 'with-unit' }, hours, 'hours'));
-  hours.id = 's-every';
-  hoursRow.querySelector('label').htmlFor = 's-every';
+  const hoursRow = field('Every', el('div', { class: 'with-unit' }, hours, 'hours'), null, hours);
   const timeLabel = el('label', { for: 's-time' }, 'At');
   time.id = 's-time';
   const timeRow = el('div', { class: 'field' }, timeLabel, time);
-  const warnRow = field('Warn players', el('div', { class: 'with-unit' }, warn, 'minutes before'), 'Messages in chat count down to the restart. Use 0 for no warning.');
-  warn.id = 's-warn-players';
-  warnRow.querySelector('label').htmlFor = 's-warn-players';
+  const warnRow = field('Warn players', el('div', { class: 'with-unit' }, warn, 'minutes before'), 'Messages in chat count down to the restart. Use 0 for no warning.', warn);
 
   function shape() {
     commandRow.hidden = action.value !== 'command';

@@ -226,5 +226,10 @@ dialog .buttons { justify-content: flex-end; }
   .strip { gap: 1px; }
   .tools input { width: 100%; margin: 0; }
   .date { display: none; }
+  /* Buttons go under the text, so the text keeps the full width. */
+  .rows li { flex-wrap: wrap; gap: 6px 8px; }
+  .rows .grow { flex-basis: 100%; }
+  .filelist li { flex-wrap: nowrap; }
+  .filelist .grow { flex-basis: auto; }
   #nav { overflow-x: auto; }
 }
