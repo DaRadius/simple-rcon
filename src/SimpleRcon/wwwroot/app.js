@@ -160,7 +160,7 @@ function tellReports() {
   for (const { id, name, jobResult: r } of servers) {
     if (!r || told.has(`${id}:job:${r.id}`)) continue;
     told.add(`${id}:job:${r.id}`);
-    if (Date.now() - r.id < 60000) toast(`${name}: ${r.text}`, !r.ok, 12000);
+    if (Date.now() - r.id < 60000) toast(`${name}: ${r.text}`, !r.ok, 8000);
   }
   for (const { id, name, addonReport: report } of servers) {
     if (!report || told.has(`${id}:${report.id}`)) continue;
@@ -169,7 +169,7 @@ function tellReports() {
     const bad = report.items.filter(i => !i.ok);
     const good = report.items.filter(i => i.ok);
     for (const item of bad) toast(`${name}: ${item.text}`, true);
-    if (good.length) toast(good.length <= 2 ? `${name}: ${good.map(i => i.text).join('. ')}` : `${name}: ${good.length} plugin changes are in place`, false, 12000);
+    if (good.length) toast(good.length <= 2 ? `${name}: ${good.map(i => i.text).join('. ')}` : `${name}: ${good.length} plugin changes are in place`, false, 8000);
   }
 }
 
