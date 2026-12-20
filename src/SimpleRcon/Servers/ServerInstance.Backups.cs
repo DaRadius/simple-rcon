@@ -136,6 +136,7 @@ public sealed partial class ServerInstance
             }
 
             var made = await Task.Run(() => Backups.Make(_config.Folder, _details.Level, kind, label, job, BackupRoot));
+            Refresh(); // So Overview shows it as the last backup straight away.
             if (paused)
             {
                 paused = false;
