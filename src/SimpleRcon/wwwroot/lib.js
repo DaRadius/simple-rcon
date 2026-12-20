@@ -128,3 +128,36 @@ export function dropZone({ title, accept, onfiles }) {
   busy(null);
   return { node, busy, refresh: () => { if (!working) busy(null); } };
 }
+
+/**
+ * A dialog with a few fields. Resolves to their values, or null if cancelled.
+ * fields: [{ name, label, type: 'text' | 'checkbox', value, hint, placeholder, maxlength, required }]
+ */
+export function ask({ title, text, fields, yes, danger = false }) {
+  const inputs = {};
+  const rows = fields.map(f => {
+    const id = `ask-${f.name}`;
+    const hint = f.hint && el('small', {}, f.hint);
+    if (f.type === 'checkbox') {
+      inputs[f.name] = el('input', { type: 'checkbox', id, checked: Boolean(f.value) });
+      return el('div', { class: 'check' }, inputs[f.name], el('label', { for: id }, f.label, hint));
+    }
+    inputs[f.name] = el('input', { type: 'text', id, value: f.value ?? '', placeholder: f.placeholder, maxlength: f.maxlength, required: f.required, autocomplete: 'off' });
+    return el('div', { class: 'field' }, el('label', { for: id }, f.label), inputs[f.name], hint);
+  });
+  const dialog = el('dialog', { 'aria-labelledby': 'ask-title' }, el('form', { method: 'dialog' },
+    el('h2', { id: 'ask-title' }, title), text && el('p', {}, text), el('div', { class: 'ask-fields' }, rows),
+    el('div', { class: 'buttons' },
+      el('button', { type: 'button', onclick: () => dialog.close() }, 'Cancel'),
+      el('button', { type: 'submit', value: 'yes', class: danger ? 'danger' : 'primary' }, yes))));
+  document.body.append(dialog);
+  return new Promise(resolve => {
+    dialog.addEventListener('close', () => {
+      const values = dialog.returnValue !== 'yes' ? null
+        : Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.type === 'checkbox' ? i.checked : i.value.trim()]));
+      dialog.remove();
+      resolve(values);
+    });
+    dialog.showModal();
+  });
+}

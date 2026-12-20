@@ -17,4 +17,6 @@ public sealed record ServerConfig
     /// <summary>The process the panel last started, so it can be found again after the panel restarts.</summary>
     public int? Pid { get; init; }
     public DateTime? PidStartedUtc { get; init; }
+
+    public Schedule[] Schedules { get; init; } = [];
 }

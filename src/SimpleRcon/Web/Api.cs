@@ -68,6 +68,37 @@ public static class Api
         servers.MapGet("/{id}/files/version", (ServerManager m, string id, string path, string version) =>
             new { text = m.Get(id).Files.ReadCopy(path, version) });
 
+        servers.MapGet("/{id}/backups", (ServerManager m, string id) => m.Get(id).ListBackups());
+        servers.MapPost("/{id}/backups", (ServerManager m, string id, string? label) =>
+        {
+            m.Get(id).StartBackup(label?.Trim() is { Length: > 0 } l ? l : null);
+            return Results.NoContent();
+        });
+        servers.MapDelete("/{id}/backups", (ServerManager m, string id, string name) => { m.Get(id).DeleteBackup(name); return Results.NoContent(); });
+        servers.MapGet("/{id}/backups/download", (ServerManager m, string id, string name) =>
+        {
+            var (content, file) = m.Get(id).DownloadBackup(name);
+            return Results.File(content, "application/zip", file, enableRangeProcessing: true);
+        });
+        servers.MapPost("/{id}/backups/restore", (ServerManager m, string id, string name, bool worlds, bool settings) =>
+        {
+            m.Get(id).StartRestore(name, worlds, settings);
+            return Results.NoContent();
+        });
+
+        servers.MapGet("/{id}/schedules", (ServerManager m, string id) => m.Get(id).Schedules());
+        servers.MapPost("/{id}/schedules", (ServerManager m, string id, Schedule s) => m.Get(id).SaveSchedule(s));
+        servers.MapDelete("/{id}/schedules/{schedule}", (ServerManager m, string id, string schedule) =>
+        {
+            m.Get(id).DeleteSchedule(schedule);
+            return Results.NoContent();
+        });
+        servers.MapPost("/{id}/schedules/{schedule}/run", (ServerManager m, string id, string schedule) =>
+        {
+            m.Get(id).RunScheduleNow(schedule);
+            return Results.NoContent();
+        });
+
         api.MapGet("/events", (ServerManager m, HttpContext c, IHostApplicationLifetime life, string? server) => StreamAsync(m, c, life, server, json));
     }
 
