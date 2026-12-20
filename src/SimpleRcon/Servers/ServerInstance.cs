@@ -17,10 +17,10 @@ public sealed record ServerStatus(
     double[]? Tps, double? Cpu, long? Memory, DateTime? StartedUtc, bool CanForceStop,
     string AddonKind, int WaitingForRestart,
     double? AutosaveMinutes, DateTime? SavedUtc, ServerFolder.Backup? LastBackup,
-    AddonReport? AddonReport);
+    AddonReport? AddonReport, JobStatus? Job, JobResult? JobResult);
 
 /// <summary>Looks after one server: starts and stops it, follows its log, and talks to it over RCON.</summary>
-public sealed class ServerInstance
+public sealed partial class ServerInstance
 {
     static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(15);
     static readonly TimeSpan StatsEvery = TimeSpan.FromSeconds(5);
@@ -97,7 +97,7 @@ public sealed class ServerInstance
         _alive && _process is not null && _stopAsked && DateTime.UtcNow - _stopAskedUtc > ForceStopAfter,
         AddonKind, Addons.Changes.Length + WaitingNew,
         _details.AutosaveMinutes, _savedUtc, _details.LastBackup,
-        _report);
+        _report, JobNow, _jobResult);
 
     // ------------------------------------------------------------------ plugins and mods
 
@@ -223,6 +223,7 @@ public sealed class ServerInstance
 
     async Task StartCoreAsync()
     {
+        CheckNoJob(starting: true);
         CheckAlive(searchNow: true);
         if (_alive) throw new UserError($"{_config.Name} is already running.");
         if (!Directory.Exists(_config.Folder)) throw new UserError($"The server folder was not found: {_config.Folder}");
@@ -300,6 +301,7 @@ public sealed class ServerInstance
 
     async Task StopCoreAsync()
     {
+        CheckNoJob(starting: false);
         CheckAlive(searchNow: true);
         if (!_alive) throw new UserError($"{_config.Name} is not running.");
         await EnsureRconAsync();
@@ -433,6 +435,7 @@ public sealed class ServerInstance
     public async Task TickAsync()
     {
         CheckAlive();
+        if (!_removed) CheckSchedules();
         // Also here, so the changes are in place if something other than the panel starts the server next.
         if (!_alive) ApplyAddonChanges(report: false);
         if (DateTime.UtcNow < _nextStats) return;
@@ -575,6 +578,7 @@ public sealed class ServerInstance
             var tps = Replies.ParseTps(await _rcon.SendAsync("tps", CommandTimeout));
             if (!_alive) return;
             (_players, _tps, _rconProblem) = (players, tps, null);
+            if (players?.Online > 0) _playersSeen = true;
             _ready = true; // RCON only opens once the worlds are loaded.
         }
         catch (Exception e) when (e is UserError or IOException or TimeoutException or System.Net.Sockets.SocketException)
