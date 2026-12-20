@@ -3,6 +3,8 @@ import { overview } from './overview.js';
 import { consolePage } from './console.js';
 import { files } from './files.js';
 import { plugins } from './plugins.js';
+import { backups } from './backups.js';
+import { schedules } from './schedules.js';
 import { settings, addServer } from './settings.js';
 
 const pages = {
@@ -10,6 +12,8 @@ const pages = {
   console: [() => 'Console', consolePage],
   plugins: [s => (s.addonKind === 'mods' ? 'Mods' : 'Plugins'), plugins],
   files: [() => 'Files', files],
+  backups: [() => 'Backups', backups],
+  schedules: [() => 'Schedules', schedules],
   settings: [() => 'Settings', settings],
 };
 
@@ -153,6 +157,11 @@ window.addEventListener('beforeunload', e => { if (current?.view.unsaved?.()) e.
 /** Says once, on any page, what a restart did to the plugins. */
 const told = new Set();
 function tellReports() {
+  for (const { id, name, jobResult: r } of servers) {
+    if (!r || told.has(`${id}:job:${r.id}`)) continue;
+    told.add(`${id}:job:${r.id}`);
+    if (Date.now() - r.id < 60000) toast(`${name}: ${r.text}`, !r.ok, 12000);
+  }
   for (const { id, name, addonReport: report } of servers) {
     if (!report || told.has(`${id}:${report.id}`)) continue;
     told.add(`${id}:${report.id}`);
