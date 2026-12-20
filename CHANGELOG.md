@@ -4,6 +4,7 @@
 
 - **Fixed:** a backup could fail on a running server because of the LuckPerms database, which the server locks while it runs. Files like that are now left out and listed, and the backup carries on. Permissions are still saved, through a LuckPerms export.
 - Messages in the corner stay for 5 seconds (8 for problems), with a line along the bottom showing how long is left. Pointing at one holds it, so you have time to read it.
+- Backup buttons are now in the order Restore, Download, Delete. Delete is red, on backups and schedules, so it stands apart.
 
 To update, close the panel's black window, replace `SimpleRCON.exe` with the one below, and open it again.
 
