@@ -248,6 +248,79 @@ try {
     rmSync(join(live, 'plugins', 'big one.dat'));
   });
 
+  await step('a backup is made while the server runs, with saving paused', async () => {
+    mkdirSync(join(live, 'plugins', 'LuckPerms'), { recursive: true });
+    mkdirSync(join(live, 'plugins', 'Kits'), { recursive: true });
+    writeFileSync(join(live, 'plugins', 'Kits', 'config.yml'), 'kits: 1\n');
+    writeFileSync(join(live, 'main', 'level.dat'), 'the world');
+    await ok(`/servers/${a}/backups`, 'POST');
+    assert.match((await call(`/servers/${a}/backups`, 'POST')).data.error, /already running/);
+    const s = await until('the backup', async () => { const s = await status(a); return !s.job && s.jobResult && s; }, 60);
+    assert.ok(s.jobResult.ok, s.jobResult.text);
+    const made = (await ok(`/servers/${a}/backups`)).backups.find(b => b.kind === 'manual');
+    const zip = join(live, 'backups', made.name);
+    const inside = execFileSync('jar', ['tf', zip], { encoding: 'utf8' }).split(/\r?\n/);
+    for (const name of ['main/level.dat', 'plugins/Kits-2.0.jar', 'plugins/Kits/config.yml', 'plugins/LuckPerms/simple-rcon-backup.json.gz', 'server.properties'])
+      assert.ok(inside.includes(name), `${name} is in the backup`);
+    assert.ok(!inside.some(n => n.startsWith('plugins/_old/') || n.endsWith('session.lock')), 'old jars and locks are left out');
+    const log = readFileSync(join(live, 'logs', 'latest.log'), 'utf8');
+    assert.ok(log.indexOf('ran: save-off') < log.indexOf('ran: save-all flush') && log.indexOf('ran: save-all flush') < log.lastIndexOf('ran: save-on'), 'saving is paused, then turned back on');
+    assert.match(readFileSync(join(live, 'backups', 'backup.log'), 'utf8'), /Backup OK: Backup-.*-manual\.zip/);
+    assert.equal((await fetch(`${base}/api/servers/${a}/backups/download?name=${made.name}`)).status, 200);
+
+    await ok(`/servers/${a}/backups?label=${encodeURIComponent('Before the finale!')}`, 'POST');
+    await until('the archive', async () => (await ok(`/servers/${a}/backups`)).backups.find(b => b.kind === 'archive' && b.label === 'Before the finale'));
+  });
+
+  await step('a backup is restored only while offline, and can be undone', async () => {
+    const made = (await ok(`/servers/${a}/backups`)).backups.find(b => b.kind === 'manual');
+    const restore = `/servers/${a}/backups/restore?name=${made.name}&worlds=true&settings=true`;
+    assert.match((await call(restore, 'POST')).data.error, /Stop the server first/);
+    await ok(`/servers/${a}/stop`, 'POST');
+    await state(a, 'stopped');
+    writeFileSync(join(live, 'main', 'level.dat'), 'griefed');
+    writeFileSync(join(live, 'main', 'new.mca'), 'added');
+    writeFileSync(join(live, 'plugins', 'Kits', 'config.yml'), 'kits: 2\n');
+    await call(restore, 'POST');
+    const s = await until('the restore', async () => { const s = await status(a); return !s.job && s.jobResult?.text.includes('Restored') && s; }, 60);
+    assert.ok(s.jobResult.ok, s.jobResult.text);
+    assert.equal(readFileSync(join(live, 'main', 'level.dat'), 'utf8'), 'the world');
+    assert.ok(!existsSync(join(live, 'main', 'new.mca')));
+    assert.equal(readFileSync(join(live, 'plugins', 'Kits', 'config.yml'), 'utf8'), 'kits: 1\n');
+    assert.ok(existsSync(join(live, 'plugins', 'Kits-2.0.jar')), 'plugin versions stay');
+    assert.ok((await ok(`/servers/${a}/backups`)).backups.some(b => b.kind === 'before-restore'));
+    assert.match((await call(`/servers/${a}/backups?name=nope.zip`, 'DELETE')).data.error, /isn't there/);
+    await ok(`/servers/${a}/start`, 'POST');
+    await state(a, 'running');
+  });
+
+  await step('schedules run at their time, and say what happened', async () => {
+    const path = `/servers/${a}/schedules`;
+    assert.match((await call(path, 'POST', { id: '', action: 'command', time: '04:00' })).data.error, /Type the command/);
+    // Set for the next minute, or the one after if this one is nearly over.
+    const at = new Date(Date.now() + (new Date().getSeconds() > 45 ? 120000 : 60000));
+    const time = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
+    const timed = await ok(path, 'POST', { id: '', action: 'command', command: '/say on time', time });
+    const views = await ok(path);
+    assert.equal(new Date(views[0].nextUtc).getMinutes(), at.getMinutes());
+    const done = await until('the scheduled command', async () => (await ok(path)).find(v => v.schedule.id === timed.id && v.schedule.lastRunUtc), 150);
+    assert.ok(done.schedule.lastOk, done.schedule.lastResult);
+    assert.match(readFileSync(join(live, 'logs', 'latest.log'), 'utf8'), /ran: say on time/);
+
+    const backup = await ok(path, 'POST', { id: '', action: 'backup', time: '03:00' });
+    await ok(`${path}/${backup.id}/run`, 'POST');
+    const b = await until('the scheduled backup', async () => (await ok(path)).find(v => v.schedule.id === backup.id && v.schedule.lastRunUtc), 60);
+    assert.ok(b.schedule.lastOk, b.schedule.lastResult);
+    assert.ok((await ok(`/servers/${a}/backups`)).backups.some(x => x.kind === 'auto'));
+
+    const restart = await ok(path, 'POST', { id: '', action: 'restart', time: '05:00', warnMinutes: 0 });
+    const before = (await status(a)).startedUtc;
+    await ok(`${path}/${restart.id}/run`, 'POST');
+    await until('the scheduled restart', async () => { const s = await status(a); return s.state === 'running' && s.startedUtc !== before; }, 60);
+    await until('its result', async () => (await ok(path)).find(v => v.schedule.id === restart.id && v.schedule.lastOk));
+    for (const v of await ok(path)) await ok(`${path}/${v.schedule.id}`, 'DELETE');
+  });
+
   await step('two servers run side by side', async () => {
     await ok(`/servers/${b}/start`, 'POST');
     await state(b, 'running');
@@ -326,8 +399,13 @@ try {
 } catch (e) {
   console.error('\nFAILED:', e);
   process.exitCode = 1;
-  for (const s of (await call('/servers').catch(() => ({ data: [] }))).data ?? [])
-    await call(`/servers/${s.id}/command`, 'POST', { command: 'stop' }).catch(() => {});
+  // A server can refuse to stop for a moment, such as during a backup, so keep asking for a while.
+  for (let i = 0; i < 20; i++) {
+    const running = ((await call('/servers').catch(() => ({ data: [] }))).data ?? []).filter(s => s.state !== 'stopped');
+    if (!running.length) break;
+    for (const s of running) await call(`/servers/${s.id}/stop`, 'POST').catch(() => {});
+    await sleep(1000);
+  }
 } finally {
   if (!keep) {
     external?.kill();

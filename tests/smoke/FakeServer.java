@@ -103,7 +103,12 @@ public class FakeServer {
                 switch (body) {
                     case "list" -> reply(out, id, "There are \u00a7c2\u00a7r of a max of \u00a7c15\u00a7r players online: Steve, Alex");
                     case "tps" -> reply(out, id, "\u00a76TPS from last 1m, 5m, 15m: \u00a7a*20.0, \u00a7a19.8, \u00a7a19.5\n");
-                    case "save-all" -> reply(out, id, "Saving the game (this may take a moment!)Saved the game");
+                    case "save-all", "save-all flush" -> { log("Server thread", "INFO", "ran: " + body); reply(out, id, "Saving the game (this may take a moment!)Saved the game"); }
+                    case "lp export simple-rcon-backup" -> {
+                        log("Server thread", "INFO", "ran: " + body);
+                        Files.writeString(Path.of("plugins/LuckPerms/simple-rcon-backup.json.gz"), "permissions");
+                        reply(out, id, "[LP] Exporting...");
+                    }
                     case "long" -> reply(out, id, "x".repeat(4096) + "y".repeat(4096) + "z".repeat(500));
                     case "stop" -> {
                         reply(out, id, "Stopping the server");
