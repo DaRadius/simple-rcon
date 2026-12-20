@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.3.0
+
+Back up, restore and schedule from the panel.
+
+**Backups**
+
+- **Back up now** while players are online. Saving pauses while the files are copied, then turns back on.
+- **Archive** a backup with a name, such as "Before the finale". Archives are kept until you delete them.
+- **Restore** a backup while the server is offline. Choose the world, plugin settings, or both. The server as it was is backed up first, so you can undo it.
+- Download and delete backups.
+- Works alongside the backup scripts from earlier: the same folder, names and log, and the two never run at once.
+
+**Schedules**
+
+- Restart, back up or run a command every day, on chosen days, or every few hours.
+- Restarts can warn players in chat first, counting down from up to 30 minutes.
+- Scheduled backups are skipped if nobody has played since the last one, and the newest 48 are kept.
+- Each schedule shows its next time and what happened last time. You can run, pause or change it.
+- Schedules use this PC's time zone, and only run while the panel is open.
+
+**Also**
+
+- Lists are easier to read on a phone.
+
+To update, close the panel's black window, replace `SimpleRCON.exe` with the one below, and open it again. Your servers and settings stay as they are.
+
 ## v0.2.1
 
 - After a restart, the panel tells you what changed, such as "Updated PlayerKits2 from 1.24.2 to 1.25.1". The Plugins page keeps showing it until the next start.

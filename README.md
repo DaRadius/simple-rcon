@@ -12,12 +12,14 @@ It is one `.exe`. Double-click it and the panel opens in your browser.
 - **Live console** with colours for warnings, errors and chat, filters, search, and command history (Up and Down).
 - **Plugins by drag and drop.** Updates wait for the next restart if the server is running, and old versions are kept.
 - **Files:** browse, edit, upload and download, with earlier versions to go back to and passwords kept off the screen.
+- **Backups:** back up while players are online, name archives to keep, and restore with an automatic copy of what you replace.
+- **Schedules:** restarts with countdown warnings, backups and commands, daily, on chosen days or every few hours.
 - **Overview** with players, CPU, memory, ports, an hour of TPS, saves and the last backup. **Save now** is one click.
 - **Crash restarts**, unless the server fails within its first minute.
 
 ## Planned
 
-Making and restoring backups, schedules, player and scene tools, creating and copying servers, and accounts for trusted friends.
+Player and scene tools, creating and copying servers, and accounts for trusted friends.
 
 ## Getting started
 
