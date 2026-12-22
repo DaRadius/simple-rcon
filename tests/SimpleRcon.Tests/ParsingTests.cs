@@ -6,6 +6,7 @@ public class ParsingTests
 {
     [Theory]
     [InlineData("There are 2 of a max of 15 players online: Steve, Alex", 2, 15, "Steve|Alex")]
+    [InlineData("There are 2 of a max of 15 players online: Steve (8667ba71-b85a-4004-af54-457a9734eed7), Alex_2 (ec561538-f3fd-461d-aff5-086b22154bce)", 2, 15, "Steve|Alex_2")]
     [InlineData("There are 0 of a max of 20 players online: ", 0, 20, "")]
     [InlineData("There are 0 of a max of 20 players online:", 0, 20, "")]
     public void Reads_the_player_list(string reply, int online, int max, string names)
@@ -21,6 +22,13 @@ public class ParsingTests
     [InlineData("end\\", "end\\")]
     public void Reads_escaped_characters(string value, string expected) =>
         Assert.Equal(expected, ServerProperties.Parse($"motd={value}\r\n")["motd"]);
+
+    [Theory]
+    [InlineData("Steve has 2 tags: cast, simple_rcon_frozen", "cast|simple_rcon_frozen")]
+    [InlineData("Steve has 1 tags: cast", "cast")]
+    [InlineData("Steve has no tags", "")]
+    [InlineData("No entity was found", "")]
+    public void Reads_tags(string reply, string tags) => Assert.Equal(tags, string.Join('|', Replies.ParseTags(reply)));
 
     [Fact]
     public void Reads_tps()

@@ -18,9 +18,21 @@ public static partial class Replies
     {
         var m = ListReply().Match(reply);
         if (!m.Success) return null;
-        var names = m.Groups[3].Value.Split([',', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        // "list uuids" puts each player's account number after their name.
+        var names = Uuid().Replace(m.Groups[3].Value, "").Split([',', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         return new(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), names);
     }
+
+    [GeneratedRegex(@"\s*\([0-9a-fA-F]{8}-[0-9a-fA-F-]{27}\)")]
+    private static partial Regex Uuid();
+
+    [GeneratedRegex(@" has \d+ tags: (.+)$", RegexOptions.Singleline)]
+    private static partial Regex TagsReply();
+
+    /// <summary>"Steve has 2 tags: cast, frozen" gives the two tags, and "Steve has no tags" gives none.</summary>
+    public static string[] ParseTags(string reply) =>
+        TagsReply().Match(reply) is { Success: true } m
+            ? m.Groups[1].Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) : [];
 
     /// <summary>"TPS from last 1m, 5m, 15m: 20.0, 20.0, 20.0" gives the three values, newest first.</summary>
     public static double[]? ParseTps(string reply)
