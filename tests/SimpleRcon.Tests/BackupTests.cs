@@ -116,6 +116,18 @@ public sealed class BackupTests : IDisposable
     }
 
     [Fact]
+    public void Saved_spots_are_backed_up_with_the_settings_and_are_not_a_world()
+    {
+        Write("scenes/take-1.json", "old");
+        var name = Make().Name;
+        Write("scenes/take-1.json", "new");
+        Restore(name, worlds: true, settings: false);
+        Assert.Equal("new", Read("scenes/take-1.json"));
+        Restore(name, worlds: false, settings: true);
+        Assert.Equal("old", Read("scenes/take-1.json"));
+    }
+
+    [Fact]
     public void Says_when_the_restored_world_is_not_the_one_the_server_loads()
     {
         Directory.CreateDirectory(In("backups"));
