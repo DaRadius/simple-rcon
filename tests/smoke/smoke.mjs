@@ -101,7 +101,7 @@ try {
 
   await step('the panel opens and serves its pages', async () => {
     await openPanel();
-    for (const path of ['/', '/app.js', '/lib.js', '/overview.js', '/console.js', '/plugins.js', '/files.js', '/settings.js', '/style.css', '/icon.svg'])
+    for (const path of ['/', '/app.js', '/lib.js', '/overview.js', '/console.js', '/players.js', '/scenes.js', '/plugins.js', '/files.js', '/backups.js', '/schedules.js', '/settings.js', '/style.css', '/icon.svg'])
       assert.equal((await fetch(base + path)).status, 200, path);
     assert.equal(typeof (await ok('/about')).canBrowse, 'boolean');
   });
@@ -150,6 +150,59 @@ try {
     assert.equal((await ok(`/servers/${a}/command`, 'POST', { command: 'long' })).reply, 'x'.repeat(4096) + 'y'.repeat(4096) + 'z'.repeat(500));
     assert.equal((await ok(`/servers/${a}/command`, 'POST', { command: 'again' })).reply, 'ok again');
     await until('the command in the log', async () => (await logLines(a)).some(l => l.text.includes('ran: say hi')));
+  });
+
+  const ran = () => readFileSync(join(live, 'logs', 'latest.log'), 'utf8').split('\n').filter(l => l.includes('ran: ')).map(l => l.split('ran: ')[1].trimEnd());
+
+  await step('the whitelist, operators and kicking work', async () => {
+    const path = `/servers/${a}/players`;
+    assert.equal((await ok(`${path}/whitelist-add`, 'POST', { name: ' Steve ' })).text, 'Steve can now join');
+    await ok(`${path}/op`, 'POST', { name: 'Alex' });
+    const view = await ok(path);
+    assert.deepEqual(view.online, [{ name: 'Alex', op: true, whitelisted: false }, { name: 'Steve', op: false, whitelisted: true }]);
+    assert.deepEqual([view.whitelist, view.ops], [['Steve'], ['Alex']]);
+    await ok(`${path}/deop`, 'POST', { name: 'Alex' });
+    await ok(`${path}/whitelist-remove`, 'POST', { name: 'Steve' });
+    assert.deepEqual((await ok(path)).whitelist, []);
+    assert.equal((await ok(`${path}/kick`, 'POST', { name: 'Alex', reason: 'be\nnice' })).text, 'Kicked Alex');
+    assert.ok(ran().includes('kick Alex be nice'));
+    assert.match((await call(`${path}/whitelist-add`, 'POST', { name: 'Nobody_Here' })).data.error, /no Minecraft account called Nobody_Here/);
+    assert.match((await call(`${path}/kick`, 'POST', { name: 'Gone' })).data.error, /not online any more/);
+    for (const name of ['@a', 'Steve kill', '', 'a\nop Steve']) assert.equal((await call(`${path}/op`, 'POST', { name })).status, 400, name);
+    assert.match((await call(`/servers/${b}/players/op`, 'POST', { name: 'Alex' })).data.error, /not online/);
+  });
+
+  await step('the cast can be chosen, frozen and hidden', async () => {
+    const scene = `/servers/${a}/scene`;
+    const cast = async () => (await ok(scene)).cast;
+    assert.match((await call(`${scene}/freeze-cast`, 'POST')).data.error, /Nobody online is in the cast/);
+    await ok(`${scene}/cast`, 'PUT', { names: ['Steve', 'Alex'], inCast: true });
+    assert.equal((await ok(`${scene}/freeze-cast`, 'POST')).text, 'Froze 2 players');
+    assert.deepEqual(await cast(), [{ name: 'Alex', inCast: true, frozen: true }, { name: 'Steve', inCast: true, frozen: true }]);
+    await ok(`${scene}/cast`, 'PUT', { names: ['Alex'], inCast: false });
+    assert.deepEqual((await cast())[0], { name: 'Alex', inCast: false, frozen: false }, 'leaving the cast also unfreezes');
+    assert.equal((await ok(`${scene}/hide-tags`, 'POST')).text, 'Hid the name tags of 1 player, and the locator bar');
+    assert.ok(ran().includes('gamerule locatorBar false'), 'the older name of a game rule is tried too');
+    await ok(`${scene}/show-tags`, 'POST');
+    await ok(`${scene}/unfreeze-cast`, 'POST');
+    assert.equal((await cast())[1].frozen, false);
+    for (const action of ['sunset', 'rain', 'lock-time', 'freeze-world', 'unfreeze-world', 'clear-chat']) await ok(`${scene}/${action}`, 'POST');
+    for (const command of ['time set 12500', 'weather rain', 'gamerule advance_time false', 'tick freeze']) assert.ok(ran().includes(command), command);
+    assert.equal((await call(`${scene}/nonsense`, 'POST')).status, 400);
+  });
+
+  await step('spots are saved, put back and deleted', async () => {
+    const spots = `/servers/${a}/spots`;
+    assert.match((await ok(spots, 'POST', { label: 'Scene 3', replace: false })).text, /Saved where 2 players stood as Scene 3/);
+    assert.equal((await call(spots, 'POST', { label: 'Scene 3', replace: false })).data.code, 'exists');
+    const [saved] = (await ok(`/servers/${a}/scene`)).spots;
+    assert.deepEqual([saved.file, saved.players], ['Scene-3.json', ['Alex', 'Steve']]);
+    assert.equal((await ok(`${spots}/restore?file=${saved.file}`, 'POST')).text, 'Put 2 players back to Scene 3');
+    assert.ok(ran().includes('execute in minecraft:overworld run tp Steve 12.5 64 -3.25 90 -10.5'));
+    assert.ok(ran().includes('gamemode creative Steve'));
+    assert.equal((await call(`${spots}/restore?file=..%2Fserver.properties`, 'POST')).status, 400);
+    await ok(`${spots}?file=${saved.file}`, 'DELETE');
+    assert.deepEqual((await ok(`/servers/${a}/scene`)).spots, []);
   });
 
   await step('the server keeps running when the panel closes, and is found again', async () => {

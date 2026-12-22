@@ -44,7 +44,7 @@ public sealed partial class Spots(string server)
         if (!Directory.Exists(_folder)) return [];
         return [.. new DirectoryInfo(_folder).GetFiles("*.json")
             .Select(f => TryRead(f.FullName) is { } s
-                ? new SpotsView(f.Name, s.Label, DateTime.TryParse(s.SavedAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal | DateTimeStyles.AdjustToUniversal, out var t) ? t : f.LastWriteTimeUtc, [.. s.Players.Select(p => p.Name)])
+                ? new SpotsView(f.Name, s.Label, DateTime.TryParse(s.SavedAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal | DateTimeStyles.AdjustToUniversal, out var t) ? t : f.LastWriteTimeUtc, [.. s.Players.Select(p => p.Name).Order(StringComparer.OrdinalIgnoreCase)])
                 : null)
             .OfType<SpotsView>().OrderByDescending(s => s.SavedUtc)];
     }
