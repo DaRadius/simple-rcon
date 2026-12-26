@@ -10,6 +10,9 @@ public static class Api
     public sealed record AddRequest(string Name, string Folder, int MemoryMb);
     public sealed record ChangeRequest(string Name, int MemoryMb, string? JavaPath, bool AutoStart, bool RestartAfterCrash);
     public sealed record CommandRequest(string Command);
+    public sealed record PlayerRequest(string? Name, string? Reason);
+    public sealed record CastRequest(string[]? Names, bool InCast);
+    public sealed record SpotsRequest(string? Label, bool Replace);
     public sealed record FolderRequest(string? Path);
     public sealed record BrowseRequest(string Kind, string? Title, string? Start);
     public sealed record SaveRequest(string Text, string? Version, bool Overwrite);
@@ -114,6 +117,22 @@ public static class Api
             m.Get(id).RunScheduleNow(schedule);
             return Results.NoContent();
         });
+
+        servers.MapGet("/{id}/players", (ServerManager m, string id) => m.Get(id).Players());
+        servers.MapPost("/{id}/players/{action}", async (ServerManager m, string id, string action, PlayerRequest r) =>
+            new { text = await m.Get(id).PlayerActionAsync(action, r.Name, r.Reason) });
+
+        servers.MapGet("/{id}/scene", (ServerManager m, string id) => m.Get(id).SceneAsync());
+        servers.MapPut("/{id}/scene/cast", async (ServerManager m, string id, CastRequest r) =>
+        {
+            await m.Get(id).SetCastAsync(r.Names ?? [], r.InCast);
+            return Results.NoContent();
+        });
+        servers.MapPost("/{id}/scene/{action}", async (ServerManager m, string id, string action) => new { text = await m.Get(id).SceneActionAsync(action) });
+        servers.MapPost("/{id}/spots", async (ServerManager m, string id, SpotsRequest r) =>
+            new { text = await m.Get(id).SaveSpotsAsync(r.Label ?? "", r.Replace) });
+        servers.MapPost("/{id}/spots/restore", async (ServerManager m, string id, string file) => new { text = await m.Get(id).RestoreSpotsAsync(file) });
+        servers.MapDelete("/{id}/spots", (ServerManager m, string id, string file) => { m.Get(id).DeleteSpots(file); return Results.NoContent(); });
 
         api.MapGet("/events", (ServerManager m, HttpContext c, IHostApplicationLifetime life, string? server) => StreamAsync(m, c, life, server, json));
     }

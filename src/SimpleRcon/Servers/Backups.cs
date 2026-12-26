@@ -186,7 +186,7 @@ public static partial class Backups
     {
         var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
         var result = new List<(FileInfo, string)>();
-        foreach (var top in new[] { level, $"{level}_nether", $"{level}_the_end", "plugins", "config" }.Distinct())
+        foreach (var top in new[] { level, $"{level}_nether", $"{level}_the_end", "plugins", "config", "scenes" }.Distinct())
         {
             var folder = new DirectoryInfo(Path.Combine(server, top));
             if (!folder.Exists) continue;
@@ -229,13 +229,13 @@ public static partial class Backups
 
         string[] Parts(ZipArchiveEntry e) => e.FullName.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
         var files = zip.Entries.Where(e => e.Name.Length > 0).ToList();
-        var worldNames = files.Select(Parts).Where(p => p.Length > 1 && p[0] is not ("plugins" or "config"))
+        var worldNames = files.Select(Parts).Where(p => p.Length > 1 && p[0] is not ("plugins" or "config" or "scenes"))
             .Select(p => p[0]).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (worlds && worldNames.Count == 0) throw new UserError("This backup has no world in it.");
 
         bool Wanted(string[] p) =>
             worlds && p.Length > 1 && worldNames.Contains(p[0], StringComparer.OrdinalIgnoreCase)
-            || settings && (p is ["plugins", _, _, ..] || p is ["config", _, ..] || p.Length == 1 && RestoredFiles.Contains(p[0], StringComparer.OrdinalIgnoreCase));
+            || settings && (p is ["plugins", _, _, ..] || p is ["config" or "scenes", _, ..] || p.Length == 1 && RestoredFiles.Contains(p[0], StringComparer.OrdinalIgnoreCase));
         var chosen = files.Where(e => Wanted(Parts(e))).ToList();
         if (chosen.Count == 0) throw new UserError("This backup has nothing of what you chose to restore.");
 

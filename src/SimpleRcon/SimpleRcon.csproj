@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>SimpleRCON</AssemblyName>
     <RootNamespace>SimpleRcon</RootNamespace>
-    <Version>0.3.2</Version>
+    <Version>0.4.0</Version>
     <Product>Simple RCON</Product>
     <InvariantGlobalization>true</InvariantGlobalization>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

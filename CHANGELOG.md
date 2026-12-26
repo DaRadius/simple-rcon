@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.4.0
+
+Look after players, and set up scenes for filming.
+
+**Players**
+
+- See who is online, and kick someone with a reason.
+- Add and remove people on the whitelist, and turn it on or off.
+- Choose who is an operator.
+
+**Scenes**
+
+- Pick a cast, then freeze or unfreeze them and hide or show their name tags together.
+- Set the time and weather with one click, and lock them.
+- Freeze the world, or clear everyone's chat.
+- **Saved spots:** save where everyone stands, then put them back for the next take. Spots are kept in the server's scenes folder and included in backups.
+
+**Also**
+
+- Player names are now correct on servers where teams add a prefix to them.
+
+To update, close the panel's black window, replace `SimpleRCON.exe` with the one below, and open it again. Your servers and settings stay as they are.
+
 ## v0.3.2
 
 - **Choose where backups go.** On the Backups page, press Change to pick a folder, such as another drive. Backups made before stay where they are and are still listed. The default is still the server's own backups folder.

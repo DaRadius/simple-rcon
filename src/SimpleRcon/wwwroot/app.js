@@ -2,6 +2,8 @@ import { $, el, api, run, toast, confirm, setText, stateNames } from './lib.js';
 import { overview } from './overview.js';
 import { consolePage } from './console.js';
 import { files } from './files.js';
+import { players } from './players.js';
+import { scenes } from './scenes.js';
 import { plugins } from './plugins.js';
 import { backups } from './backups.js';
 import { schedules } from './schedules.js';
@@ -10,6 +12,8 @@ import { settings, addServer } from './settings.js';
 const pages = {
   overview: [() => 'Overview', overview],
   console: [() => 'Console', consolePage],
+  players: [() => 'Players', players],
+  scenes: [() => 'Scenes', scenes],
   plugins: [s => (s.addonKind === 'mods' ? 'Mods' : 'Plugins'), plugins],
   files: [() => 'Files', files],
   backups: [() => 'Backups', backups],

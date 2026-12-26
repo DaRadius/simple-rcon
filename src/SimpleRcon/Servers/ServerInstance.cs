@@ -361,17 +361,10 @@ public sealed partial class ServerInstance
         if (!_alive) throw new UserError($"{_config.Name} is not running.");
         await EnsureRconAsync();
         Log.Add("command", "> " + command);
-        try
-        {
-            var reply = (await _rcon.SendAsync(command, CommandTimeout)).TrimEnd();
-            if (reply.Length > 0) Log.Add("reply", reply);
-            if (reply.Contains(SavedReply)) _savedUtc = DateTime.UtcNow;
-            return reply;
-        }
-        catch (Exception e) when (e is IOException or TimeoutException or System.Net.Sockets.SocketException)
-        {
-            throw new UserError("The server did not answer. It may be busy or restarting. Check the log before sending the command again, because it may have run.");
-        }
+        var reply = (await Answered(() => _rcon.SendAsync(command, CommandTimeout))).TrimEnd();
+        if (reply.Length > 0) Log.Add("reply", reply);
+        if (reply.Contains(SavedReply)) _savedUtc = DateTime.UtcNow;
+        return reply;
     }
 
     const string SavedReply = "Saved the game";
@@ -490,6 +483,7 @@ public sealed partial class ServerInstance
         _report = null;
         _problem = null;
         _ready = false;
+        _listCommand = null;
         _nextRcon = _nextStats = default;
         _lastCpuAt = 0;
         try { _startedUtc = process.StartTime.ToUniversalTime(); }
@@ -574,7 +568,7 @@ public sealed partial class ServerInstance
         {
             if (!_rcon.Connected)
                 await _rcon.ConnectAsync("127.0.0.1", _details.RconPort, _details.RconPassword, TimeSpan.FromSeconds(4));
-            var players = Replies.ParseList(await _rcon.SendAsync("list", CommandTimeout));
+            var players = await AskPlayersAsync();
             var tps = Replies.ParseTps(await _rcon.SendAsync("tps", CommandTimeout));
             if (!_alive) return;
             (_players, _tps, _rconProblem) = (players, tps, null);

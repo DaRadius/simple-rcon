@@ -200,6 +200,20 @@ input[type=time] { min-height: 38px; padding: 0 12px; border: 1px solid var(--li
 .ask-fields { display: grid; gap: 16px; margin-bottom: 22px; }
 dialog h2 + .ask-fields { margin-top: 16px; }
 
+/* players and scenes */
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 48px; align-items: start; }
+.two .folder-line { min-height: 32px; margin-top: 6px; }
+.badge { margin-left: 10px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); font-size: 13px; }
+.add-player { display: flex; gap: 8px; margin-top: 12px; }
+.add-player input { flex: 1; min-width: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 10px; }
+.chips:empty { display: none; }
+.chip { display: inline-flex; align-items: center; gap: 8px; background: none; color: var(--muted); }
+.chip[aria-pressed=true] { background: #14c8b426; border-color: var(--accent); color: var(--text); font-weight: 600; }
+.chip small { color: var(--warn); font-weight: 400; }
+section > .buttons { margin-top: 12px; }
+.hint.small { margin-top: 12px; max-width: 70ch; font-size: 14px; }
+
 /* forms */
 .form { max-width: 620px; display: grid; gap: 20px; }
 .field { display: grid; gap: 6px; }
@@ -245,7 +259,7 @@ dialog button.hold:hover { border-color: var(--bad); }
   #nav { display: flex; }
   #nav a[aria-current] { box-shadow: inset 0 -3px var(--accent); }
   main { padding: 16px; }
-  .columns { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .columns, .two { grid-template-columns: minmax(0, 1fr); gap: 24px; }
   .strip { gap: 1px; }
   .tools input { width: 100%; margin: 0; }
   .date { display: none; }

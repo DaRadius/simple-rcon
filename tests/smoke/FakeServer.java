@@ -11,6 +11,7 @@ import java.util.jar.JarFile;
 /** Stands in for a Paper server in the smoke test: same files, ports, log format and RCON behaviour. */
 public class FakeServer {
     static PrintStream log;
+    static final java.util.Map<String, java.util.TreeSet<String>> tags = new java.util.TreeMap<>(java.util.Map.of("Steve", new java.util.TreeSet<>(), "Alex", new java.util.TreeSet<>()));
     static final java.util.List<JarFile> plugins = new java.util.ArrayList<>();
 
     static synchronized void log(String thread, String level, String text) {
@@ -100,7 +101,12 @@ public class FakeServer {
                 loggedIn = body.equals(password);
                 send(out, loggedIn ? id : -1, 2, "");
             } else if (type == 2 && loggedIn) {
-                switch (body) {
+                // Paper keeps Minecraft's own commands under this name too.
+                if (body.startsWith("minecraft:")) body = body.substring(10);
+                String answer = players(body);
+                if (answer != null) { log("Server thread", "INFO", "ran: " + body); reply(out, id, answer); }
+                else switch (body) {
+                    case "list uuids" -> reply(out, id, "There are 2 of a max of 15 players online: Steve (8667ba71-b85a-4004-af54-457a9734eed7), Alex (ec561538-f3fd-461d-aff5-086b22154bce)");
                     case "list" -> reply(out, id, "There are \u00a7c2\u00a7r of a max of \u00a7c15\u00a7r players online: Steve, Alex");
                     case "tps" -> reply(out, id, "\u00a76TPS from last 1m, 5m, 15m: \u00a7a*20.0, \u00a7a19.8, \u00a7a19.5\n");
                     case "save-all", "save-all flush" -> { log("Server thread", "INFO", "ran: " + body); reply(out, id, "Saving the game (this may take a moment!)Saved the game"); }
@@ -121,6 +127,64 @@ public class FakeServer {
             } else if (loggedIn) reply(out, id, "Unknown request " + Integer.toHexString(type));
             else send(out, -1, 2, "");
         }
+    }
+
+    /** Whitelist, operators, tags and positions, or null for any other command. */
+    static String players(String command) throws IOException {
+        String[] w = command.split(" ");
+        switch (w[0]) {
+            case "whitelist" -> {
+                if (w.length < 3) return "Whitelist is now turned " + w[1];
+                if (w[2].equals("Nobody_Here")) return "That player does not exist";
+                return names("whitelist.json", w[2], w[1].equals("add")) ? (w[1].equals("add") ? "Added " + w[2] + " to the whitelist" : "Removed " + w[2] + " from the whitelist") : "Player is already whitelisted";
+            }
+            case "op", "deop" -> {
+                boolean op = w[0].equals("op");
+                return names("ops.json", w[1], op) ? "Made " + w[1] + (op ? " a server operator" : " no longer a server operator") : "Nothing changed. The player already is an operator";
+            }
+            case "kick" -> { return tags.containsKey(w[1]) ? "Kicked " + w[1] + ": " + command.substring(6 + w[1].length() - 1).trim() : "No player was found"; }
+            case "tag" -> {
+                if (w[2].equals("list")) {
+                    var mine = tags.get(w[1]);
+                    return mine == null ? "No entity was found" : mine.isEmpty() ? w[1] + " has no tags" : w[1] + " has " + mine.size() + " tags: " + String.join(", ", mine);
+                }
+                for (var player : tags.entrySet())
+                    if (w[1].equals(player.getKey()) || w[1].startsWith("@a[") && matches(w[1], player.getKey(), player.getValue())) {
+                        if (w[2].equals("add")) player.getValue().add(w[3]); else player.getValue().remove(w[3]);
+                    }
+                return "Changed tags";
+            }
+            case "gamerule" -> { return w[1].equals("locator_bar") ? "Incorrect argument for command\n...gamerule locator_bar<--[HERE]" : "Gamerule " + w[1] + " is now set to: " + w[2]; }
+            case "data" -> {
+                if (!tags.containsKey(w[3])) return "No entity was found";
+                String value = switch (w[4]) {
+                    case "Pos" -> w[3].equals("Steve") ? "[12.5d, 64.0d, -3.25d]" : "[0.0d, 70.0d, 1.0d]";
+                    case "Rotation" -> "[90.0f, -10.5f]";
+                    case "Dimension" -> "\"minecraft:overworld\"";
+                    default -> "1";
+                };
+                return w[3] + " has the following entity data: " + value;
+            }
+            default -> { return null; }
+        }
+    }
+
+    static boolean matches(String selector, String name, java.util.Set<String> has) {
+        for (String part : selector.substring(3, selector.length() - 1).split(",")) {
+            String value = part.substring(part.indexOf('=') + 1);
+            if (part.startsWith("name=") ? !value.equals(name) : !has.contains(value)) return false;
+        }
+        return true;
+    }
+
+    /** Adds or removes a name in one of the server's lists. False if that changes nothing. */
+    static synchronized boolean names(String file, String name, boolean add) throws IOException {
+        var list = new java.util.TreeSet<String>();
+        Path path = Path.of(file);
+        if (Files.exists(path)) for (String part : Files.readString(path).split("\"name\":\"")) if (part.contains("\"}")) list.add(part.substring(0, part.indexOf('"')));
+        if (!(add ? list.add(name) : list.remove(name))) return false;
+        Files.writeString(path, list.stream().map(n -> "{\"uuid\":\"x\",\"name\":\"" + n + "\"}").collect(java.util.stream.Collectors.joining(",", "[", "]")));
+        return true;
     }
 
     static void exit(int code) {
