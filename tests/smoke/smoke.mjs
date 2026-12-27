@@ -515,7 +515,9 @@ try {
     const v = await ok('/new-server/versions');
     assert.deepEqual(v, { recommended: '26.2', versions: ['26.2', '26.1.2'] });
     const suggested = await ok('/new-server');
-    assert.ok(suggested.folderStart.startsWith(root));
+    // Windows can spell the same temporary folder two ways, so compare where the paths lead.
+    assert.equal(realpathSync.native(dirname(suggested.folderStart)), realpathSync.native(root));
+    assert.ok(suggested.folderStart.endsWith('MinecraftServer-'));
     const folder = join(root, 'MinecraftServer-Creative');
     const refused = async (change, message) => assert.match((await call('/new-server', 'POST', { ...fresh, folder, ...change })).data.error, message);
     await refused({ acceptEula: false }, /EULA/);
