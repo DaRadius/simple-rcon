@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.5.0
+
+Make new servers from the panel. Open the server list and choose **+ Add server**.
+
+**New server**
+
+- Pick a Minecraft version, and the panel downloads the newest stable Paper build and checks it.
+- Choose the game mode, difficulty, memory and whitelist. You need to accept the Minecraft EULA first.
+- Free ports are picked for you, and RCON is set up with its own random password.
+
+**Copy a server**
+
+- Makes a second server with the same plugins, settings, whitelist and operators, such as one for testing. The worlds are optional.
+- The copy gets its own game, RCON and voice chat ports and its own password, so both can run at once.
+- You can copy a server while people are playing on it. If it is offline, files it would have locked, such as LuckPerms permissions, are included too.
+- Your own scripts and tools in the folder, such as `start.bat`, are left out, because they often point at the original.
+
+You can watch the progress and cancel. If something goes wrong, no half-made server is left behind. **Add a folder** works as before.
+
+To update, close the panel's black window, replace `SimpleRCON.exe` with the one below, and open it again. Your servers and settings stay as they are.
+
 ## v0.4.0
 
 Look after players, and set up scenes for filming.

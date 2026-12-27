@@ -8,6 +8,7 @@ It is one `.exe`. Double-click it and the panel opens in your browser.
 ## What it does now
 
 - **Several servers in one place.** Switch between them from the sidebar and see which are running.
+- **New servers:** download Paper and set one up in a minute, or copy a server you have, with its own ports and password.
 - **Start, stop and restart**, with no server window left open. Servers keep running when you close the panel, and the panel finds them again when you reopen it. It also finds servers you started another way, such as with `start.bat`.
 - **Live console** with colours for warnings, errors and chat, filters, search, and command history (Up and Down).
 - **Plugins by drag and drop.** Updates wait for the next restart if the server is running, and old versions are kept.
@@ -21,17 +22,17 @@ It is one `.exe`. Double-click it and the panel opens in your browser.
 
 ## Planned
 
-Creating and copying servers, and accounts for trusted friends.
+Accounts for trusted friends.
 
 ## Getting started
 
 1. Download `SimpleRCON.exe` from the [Releases page](../../releases).
 2. Put it in its own folder and run it. It isn't signed, so Windows may say the publisher is unknown. Choose **More info**, then **Run anyway**.
-3. Choose **Add server** and paste the path of your server folder.
+3. Choose **Add server**. Make a new server, copy one, or add a folder you already have.
 
-You need the Java version your server asks for (Java 25 for Paper 26.x). Nothing else has to be installed.
+You need the Java version your server asks for (Java 25 for Paper 26.x). Nothing else has to be installed. New servers are downloaded from [PaperMC](https://papermc.io).
 
-The panel controls servers through RCON. If it is off, choose **Set up RCON** in the server's settings, which turns it on with a random password.
+The panel controls servers through RCON. New servers have it set up already. If it is off, choose **Set up RCON** in the server's settings, which turns it on with a random password.
 
 **Never forward the panel's port or the RCON port on your router.** RCON is not encrypted, and the panel has no accounts yet.
 
