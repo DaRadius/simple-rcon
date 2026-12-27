@@ -1,18 +1,4 @@
-import { el, api, run, toast, confirm, withBrowse } from './lib.js';
-
-function field(label, hint, input, unit) {
-  input.id = 'f-' + label.toLowerCase().replaceAll(' ', '-');
-  // A box that sits inside something, such as a Browse button, brings that along.
-  const control = unit ? el('div', { class: 'with-unit' }, input, unit) : input.parentElement ?? input;
-  return el('div', { class: 'field' }, el('label', { for: input.id }, label), control, hint && el('small', {}, hint));
-}
-
-function check(label, hint, input) {
-  input.id = 'f-' + label.toLowerCase().replaceAll(' ', '-');
-  return el('div', { class: 'check' }, input, el('label', { for: input.id }, label, el('small', {}, hint)));
-}
-
-const memoryInput = mb => el('input', { type: 'number', min: '0.5', max: '256', step: '0.5', required: true, value: String(mb / 1024) });
+import { el, api, run, toast, confirm, withBrowse, field, check, memoryInput } from './lib.js';
 
 export function settings(server, { reload }) {
   const name = el('input', { type: 'text', required: true, maxlength: '40', value: server.name });
@@ -61,31 +47,12 @@ export function settings(server, { reload }) {
   }, 'Remove server');
 
   return {
-    node: [form, rcon, el('section', { class: 'section' }, el('h2', {}, 'Remove from the panel'),
+    node: [form, rcon,
+      el('section', { class: 'section' }, el('h2', {}, 'Copy this server'),
+        el('p', {}, 'Makes a second server with the same plugins and settings, and its own ports. Good for testing changes.'),
+        el('a', { class: 'button', href: `#/add/copy/${server.id}` }, 'Copy server…')),
+      el('section', { class: 'section' }, el('h2', {}, 'Remove from the panel'),
       el('p', {}, 'Takes this server off the list. Nothing in its folder is deleted.'), remove)],
     update: s => { rcon.hidden = s.rconEnabled; },
   };
-}
-
-export function addServer({ open }) {
-  const name = el('input', { type: 'text', required: true, maxlength: '40', placeholder: 'Survival' });
-  const folder = el('input', { type: 'text', required: true, spellcheck: 'false', placeholder: 'C:\\MinecraftServer' });
-  const memory = memoryInput(4096);
-  const add = el('button', { type: 'submit', class: 'primary' }, 'Add server');
-  const form = el('form', {
-    class: 'form',
-    onsubmit: e => {
-      e.preventDefault();
-      run(add, async () => open(await api('/servers', {
-        method: 'POST', body: { name: name.value, folder: folder.value, memoryMb: Math.round(memory.value * 1024) },
-      })));
-    },
-  },
-  el('h1', {}, 'Add a server'),
-  el('p', { class: 'hint' }, 'Add a server that is already on this PC. Nothing in its folder changes.'),
-  field('Name', null, name),
-  (withBrowse(folder, 'folder', 'Choose the server folder'), field('Server folder', 'The folder with server.properties in it.', folder)),
-  field('Memory', null, memory, 'GB'),
-  el('div', {}, add));
-  return { node: [form], update() {} };
 }

@@ -7,7 +7,8 @@ import { scenes } from './scenes.js';
 import { plugins } from './plugins.js';
 import { backups } from './backups.js';
 import { schedules } from './schedules.js';
-import { settings, addServer } from './settings.js';
+import { settings } from './settings.js';
+import { addServer } from './add.js';
 
 const pages = {
   overview: [() => 'Overview', overview],
@@ -22,6 +23,8 @@ const pages = {
 };
 
 let servers = null;
+let creation = null; // The server being made, or the last one that was.
+let creationKnown = false;
 let current = null; // { id, name, path, hash, view } for the open page
 let events = null;
 let streamFor;
@@ -128,6 +131,7 @@ function show() {
   try { path = decodeURIComponent(rest ?? ''); } catch { /* A damaged link opens the top folder. */ }
   if (current?.id === id && current.name === page) {
     if (current.path !== path) current.view.go?.(path);
+    if (!s && location.hash !== current.hash) current.view.choose(name, rest);
     Object.assign(current, { path, hash: location.hash });
     return;
   }
@@ -135,7 +139,10 @@ function show() {
   current?.view.close?.();
   const view = s
     ? pages[page][1](s, { path, reload: () => { servers = servers.filter(x => x.id !== s.id); location.hash = ''; show(); } })
-    : addServer({ open: added => { servers = [...servers, added]; location.hash = link(added.id); } });
+    : addServer({
+      servers: () => servers, mode: name, from: rest,
+      open: added => { if (!find(added.id)) servers = [...servers, added]; location.hash = link(added.id); },
+    });
   current = { id, name: page, path, hash: location.hash, view };
   $('page').replaceChildren(...view.node);
   $('header').replaceChildren(...(s ? header.node : []));
@@ -177,10 +184,18 @@ function tellReports() {
   }
 }
 
+/** The add page shows the result itself. Anywhere else, say it once. */
+function tellCreation() {
+  if (!creation?.done || told.has(`new:${creation.id}`)) return;
+  told.add(`new:${creation.id}`);
+  if (current?.id === 'add' || Date.now() - creation.id > 3600000) return;
+  toast(creation.ok ? `${creation.name} is ready. Choose + Add server to see its details.` : `${creation.name}: ${creation.problem}`, !creation.ok, 8000);
+}
+
 function update() {
   drawSidebar();
   const s = find(current.id);
-  if (!s) return;
+  if (!s) { current.view.update(creation); return; }
   header.update(s);
   current.view.update(s);
 }
@@ -203,6 +218,15 @@ function listen(id) {
     tellReports();
     if (first || (current && current.id !== 'add' && !find(current.id))) show();
     if (current) update();
+  });
+  source.addEventListener('creation', e => {
+    const first = !creationKnown;
+    creationKnown = true;
+    creation = JSON.parse(e.data);
+    // One that finished before this page was opened is old news.
+    if (creation?.done && first) told.add(`new:${creation.id}`);
+    tellCreation();
+    if (current?.id === 'add') current.view.update(creation);
   });
   source.addEventListener('log', e => current?.view.onLog?.(JSON.parse(e.data)));
 }

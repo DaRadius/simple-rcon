@@ -266,3 +266,19 @@ export function ask({ title, text, fields, yes, danger = false }) {
     dialog.showModal();
   });
 }
+
+/** A labelled box, with a hint below and a unit beside it if given. */
+export function field(label, hint, input, unit) {
+  input.id = 'f-' + label.toLowerCase().replaceAll(' ', '-');
+  // A box that sits inside something, such as a Browse button, brings that along.
+  const control = unit ? el('div', { class: 'with-unit' }, input, unit) : input.closest('.with-browse') ?? input;
+  return el('div', { class: 'field' }, el('label', { for: input.id }, label), control, hint && el('small', {}, hint));
+}
+
+/** A checkbox with its label and hint. */
+export function check(label, hint, input) {
+  input.id = 'f-' + label.toLowerCase().replaceAll(' ', '-');
+  return el('div', { class: 'check' }, input, el('label', { for: input.id }, label, hint && el('small', {}, hint)));
+}
+
+export const memoryInput = mb => el('input', { type: 'number', min: '0.5', max: '256', step: '0.5', required: true, value: String(mb / 1024) });
