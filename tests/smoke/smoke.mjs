@@ -2,6 +2,8 @@
 //   node tests/smoke/smoke.mjs <path to SimpleRCON or SimpleRCON.exe>
 // Needs Node 20+ and a JDK. --keep leaves everything running, to look at in a browser.
 import { spawn, execFileSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, copyFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
@@ -14,6 +16,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = mkdtempSync(join(tmpdir(), 'simple-rcon-'));
 const windows = process.platform === 'win32';
 const PORT = 18080;
+const PAPER_PORT = 18081;
 const base = `http://localhost:${PORT}`;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let panel;
@@ -42,8 +45,36 @@ async function until(what, test, seconds = 25) {
 const status = async id => (await ok('/servers')).find(s => s.id === id);
 const state = (id, wanted, seconds) => until(`${id} ${wanted}`, async () => { const s = await status(id); return s.state === wanted && s; }, seconds);
 
+/** Stands in for PaperMC's download service. 26.3 only has a test build, and the 26.1 download is damaged. */
+let paper;
+let hold = null; // While set, downloads stop halfway until it is released.
+async function openPaper(jar) {
+  const sha256 = createHash('sha256').update(jar).digest('hex');
+  const build = (id, channel, sum = sha256) => ({ id, channel, downloads: { 'server:default': {
+    name: 'paper.jar', checksums: { sha256: sum }, size: jar.length, url: `http://localhost:${PAPER_PORT}/file` } } });
+  const answers = {
+    '/paper': { versions: { 26.3: ['26.3', '26.3-rc1'], 26.2: ['26.2'], 26.1: ['26.1.2'], 1.8: ['1.8.8'] } },
+    '/paper/versions/26.3/builds': [build(3, 'ALPHA')],
+    '/paper/versions/26.2/builds': [build(141, 'BETA'), build(140, 'STABLE'), build(135, 'STABLE')],
+    '/paper/versions/26.1.2/builds': [build(9, 'STABLE', '0'.repeat(64))],
+  };
+  paper = createServer(async (q, r) => {
+    if (!q.headers['user-agent']?.startsWith('simple-rcon/')) { r.writeHead(403).end(); return; }
+    if (q.url === '/file') {
+      r.writeHead(200, { 'Content-Length': jar.length });
+      r.write(jar.subarray(0, jar.length / 2 | 0));
+      if (hold) await hold.promise;
+      r.end(jar.subarray(jar.length / 2 | 0));
+    } else if (answers[q.url]) r.end(JSON.stringify(answers[q.url]));
+    else r.writeHead(404).end();
+  });
+  await new Promise(done => paper.listen(PAPER_PORT, 'localhost', done));
+}
+
 async function openPanel() {
-  panel = spawn(exe, ['--port', String(PORT), '--data', join(root, 'data'), '--no-browser'], { stdio: ['ignore', 'inherit', 'inherit'] });
+  panel = spawn(exe, ['--port', String(PORT), '--data', join(root, 'data'), '--no-browser'], {
+    stdio: ['ignore', 'inherit', 'inherit'], env: { ...process.env, SIMPLE_RCON_PAPER_API: `http://localhost:${PAPER_PORT}/paper` },
+  });
   await until('the panel to open', async () => (await call('/about')).status === 200);
 }
 async function send(path, content) {
@@ -95,13 +126,15 @@ try {
   writeFileSync(join(root, 'classes', 'version.json'), '{"java_version": 17}');
   execFileSync('jar', ['cfe', join(root, 'paper-fake.jar'), 'FakeServer', '-C', join(root, 'classes'), '.']);
 
+  await openPaper(readFileSync(join(root, 'paper-fake.jar')));
+
   const live = makeServer('My Live Server', 25765, 25775);
   const test = makeServer('staging', 25766, 25776, false);
   let a, b;
 
   await step('the panel opens and serves its pages', async () => {
     await openPanel();
-    for (const path of ['/', '/app.js', '/lib.js', '/overview.js', '/console.js', '/players.js', '/scenes.js', '/plugins.js', '/files.js', '/backups.js', '/schedules.js', '/settings.js', '/style.css', '/icon.svg'])
+    for (const path of ['/', '/app.js', '/lib.js', '/overview.js', '/console.js', '/players.js', '/scenes.js', '/plugins.js', '/files.js', '/backups.js', '/schedules.js', '/settings.js', '/add.js', '/style.css', '/icon.svg'])
       assert.equal((await fetch(base + path)).status, 200, path);
     assert.equal(typeof (await ok('/about')).canBrowse, 'boolean');
   });
@@ -461,6 +494,107 @@ try {
     await state(b, 'stopped');
   });
 
+  const fresh = { name: 'Creative', memoryMb: 512, version: '26.2', gameMode: 'creative', difficulty: 'easy', whitelist: true, acceptEula: true };
+  const making = async () => {
+    const text = await (async () => {
+      const stop = new AbortController();
+      const r = await fetch(`${base}/api/events`, { signal: stop.signal });
+      let text = '';
+      for await (const chunk of r.body.pipeThrough(new TextDecoderStream())) {
+        text += chunk;
+        const m = text.match(/event: creation\ndata: (.*)\n\n/);
+        if (m) { stop.abort(); return m[1]; }
+      }
+    })();
+    return JSON.parse(text);
+  };
+  const made = () => until('the new server', async () => { const c = await making(); return c?.done && c; }, 60);
+  const settingsOf = folder => Object.fromEntries(readFileSync(join(folder, 'server.properties'), 'utf8').split(/\r?\n/).filter(l => l.includes('=')).map(l => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+
+  await step('a fresh Paper server is made, and starts', async () => {
+    const v = await ok('/new-server/versions');
+    assert.deepEqual(v, { recommended: '26.2', versions: ['26.2', '26.1.2'] });
+    const suggested = await ok('/new-server');
+    assert.ok(suggested.folderStart.startsWith(root));
+    const folder = join(root, 'MinecraftServer-Creative');
+    const refused = async (change, message) => assert.match((await call('/new-server', 'POST', { ...fresh, folder, ...change })).data.error, message);
+    await refused({ acceptEula: false }, /EULA/);
+    await refused({ name: 'live' }, /already a server called/);
+    await refused({ folder: join(live, 'new') }, /inside the folder of Live/);
+    await refused({ folder: root }, /already has something in it/);
+    await refused({ folder: 'here' }, /full folder path/);
+    await refused({ gameMode: 'x\nop=1' }, /game mode/);
+    assert.ok(!existsSync(folder));
+
+    await ok('/new-server', 'POST', { ...fresh, folder, name: 'Créative' });
+    const c = await made();
+    assert.equal(c.problem, null);
+    const s = settingsOf(folder);
+    assert.deepEqual([s['server-port'], s['rcon.port'], s.gamemode, s['white-list'], s.motd], [String(suggested.ports.game), String(suggested.ports.rcon), 'creative', 'true', 'Cr\\u00E9ative']);
+    assert.match(s['rcon.password'], /^[A-Za-z0-9]{24}$/);
+    assert.ok(existsSync(join(folder, 'paper-26.2-140.jar')), 'the newest stable build');
+    await ok(`/servers/${c.serverId}/start`, 'POST');
+    assert.equal((await until('its players', async () => { const x = await status(c.serverId); return x.online === 2 && x; })).rconConnected, true);
+    await ok(`/servers/${c.serverId}/stop`, 'POST');
+    await state(c.serverId, 'stopped');
+    await ok(`/servers/${c.serverId}`, 'DELETE');
+    await ok('/new-server', 'DELETE');
+    assert.equal(await making(), null);
+  });
+
+  await step('a damaged or cancelled download leaves nothing behind', async () => {
+    const folder = join(root, 'MinecraftServer-Broken');
+    await ok('/new-server', 'POST', { ...fresh, name: 'Broken', folder, version: '26.1.2' });
+    assert.match((await made()).problem, /damaged on the way/);
+    await ok('/new-server', 'POST', { ...fresh, name: 'Broken', folder, version: '26.3' });
+    assert.match((await made()).problem, /no stable build/);
+    let release;
+    hold = { promise: new Promise(r => { release = r; }) };
+    await ok('/new-server', 'POST', { ...fresh, name: 'Broken', folder });
+    await until('the download', async () => (await making()).percent > 0);
+    assert.match((await call('/new-server', 'POST', { ...fresh, name: 'Two', folder: folder + '2' })).data.error, /being made/);
+    await ok('/new-server', 'DELETE');
+    assert.match((await made()).problem, /Cancelled/);
+    release();
+    hold = null;
+    assert.deepEqual(readdirSync(root).filter(f => f.startsWith('MinecraftServer-Broken')), []);
+    assert.equal((await ok('/servers')).length, 2);
+  });
+
+  await step('a running server is copied, with its own ports and password', async () => {
+    mkdirSync(join(live, 'plugins', 'voicechat'), { recursive: true });
+    writeFileSync(join(live, 'plugins', 'voicechat', 'voicechat-server.properties'), '# voice\nport=24454\ncodec=VOIP\n');
+    mkdirSync(join(live, 'tools'), { recursive: true });
+    writeFileSync(join(live, 'tools', 'token.txt'), 'secret');
+    writeFileSync(join(live, 'start.bat'), 'cd C:\\MinecraftServer');
+    mkdirSync(join(live, 'other-world'));
+    writeFileSync(join(live, 'other-world', 'level.dat'), 'x');
+    const folder = join(root, 'Copy of Live');
+    await ok('/new-server', 'POST', { name: 'Copy', folder, memoryMb: 512, from: a, worlds: true });
+    const c = await made();
+    assert.equal(c.problem, null);
+    assert.ok(existsSync(join(folder, 'other-world', 'level.dat')) && existsSync(join(folder, 'main')));
+    for (const left of ['tools', 'start.bat', 'backups', 'logs', join('plugins', '_old'), join('main', 'session.lock'), 'server.properties.bak'])
+      assert.ok(!existsSync(join(folder, left)), left);
+    assert.ok(c.notes.some(n => /start\.bat, tools/.test(n)), JSON.stringify(c.notes));
+    const [was, is] = [settingsOf(live), settingsOf(folder)];
+    for (const key of ['server-port', 'rcon.port', 'rcon.password']) assert.notEqual(is[key], was[key], key);
+    assert.equal(is['level-name'], 'main');
+    assert.match(readFileSync(join(folder, 'plugins', 'voicechat', 'voicechat-server.properties'), 'utf8'), /^# voice\nport=2445[5-9]\ncodec=VOIP\n$/);
+    assert.deepEqual(ran().filter(x => x.startsWith('save-o')).slice(-2), ['save-off', 'save-on']);
+    assert.equal((await status(a)).state, 'running');
+    await ok(`/servers/${c.serverId}/start`, 'POST');
+    await state(c.serverId, 'running');
+    await ok(`/servers/${c.serverId}/stop`, 'POST');
+    await state(c.serverId, 'stopped');
+    await ok(`/servers/${c.serverId}`, 'DELETE');
+
+    await ok('/new-server', 'POST', { name: 'No worlds', folder: folder + ' 2', memoryMb: 512, from: b, worlds: false });
+    assert.equal((await made()).problem, null);
+    assert.ok(!existsSync(join(folder + ' 2', 'main')));
+    await ok(`/servers/${(await making()).serverId}`, 'DELETE');
+  });
+
   await step('removing a server leaves its folder alone', async () => {
     await ok(`/servers/${b}`, 'DELETE');
     assert.equal((await ok('/servers')).length, 1);
@@ -486,6 +620,8 @@ try {
   if (!keep) {
     external?.kill();
     panel?.kill();
+    paper?.close();
+    paper?.closeAllConnections();
     await sleep(1500);
     try { rmSync(root, { recursive: true, force: true, maxRetries: 5 }); } catch { console.log(`Left behind: ${root}`); }
   }
