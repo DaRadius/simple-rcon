@@ -40,7 +40,7 @@ public static partial class Backups
     static readonly string[] ServerFiles = ["server.properties", "whitelist.json", "ops.json", "banned-players.json", "banned-ips.json", "bukkit.yml", "spigot.yml"];
 
     // Caches, old jars, and WorldEdit's undo history: large, and not needed to bring a server back.
-    static readonly string[] SkipInPlugins = ["_old", "_pending", ".paper-remapped", "spark", "bStats", "FastAsyncWorldEdit/history", "FastAsyncWorldEdit/sessions"];
+    internal static readonly string[] SkipInPlugins = ["_old", "_pending", ".paper-remapped", "spark", "bStats", "FastAsyncWorldEdit/history", "FastAsyncWorldEdit/sessions"];
 
     // server.properties holds the ports and RCON password, so a backup of another server would break this one.
     static readonly string[] RestoredFiles = ["whitelist.json", "ops.json", "banned-players.json", "banned-ips.json", "bukkit.yml", "spigot.yml"];

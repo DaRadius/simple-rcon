@@ -390,8 +390,7 @@ public sealed partial class ServerInstance
         {
             ["enable-rcon"] = "true",
             ["rcon.port"] = port.ToString(),
-            ["rcon.password"] = System.Security.Cryptography.RandomNumberGenerator.GetString(
-                "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789", 24),
+            ["rcon.password"] = NewServer.NewPassword(),
             ["broadcast-rcon-to-ops"] = "false",
         });
         Refresh();

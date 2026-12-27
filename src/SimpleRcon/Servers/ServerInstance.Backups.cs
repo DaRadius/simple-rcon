@@ -27,7 +27,7 @@ public sealed partial class ServerInstance
     /// <summary>Chooses where backups go. Null or the server's own backups folder means the default.</summary>
     public void SetBackupFolder(string? path)
     {
-        if (_job is not null) throw new UserError("Wait for the backup or restore to finish.");
+        if (_job is not null) throw new UserError("Wait for the backup, restore or copy to finish.");
         string? chosen = null;
         if (!string.IsNullOrWhiteSpace(path))
         {
@@ -76,7 +76,7 @@ public sealed partial class ServerInstance
 
     public void DeleteBackup(string name)
     {
-        if (_job is not null) throw new UserError("Wait for the backup or restore to finish.");
+        if (_job is not null) throw new UserError("Wait for the backup, restore or copy to finish.");
         Backups.Delete(BackupRoots, name);
     }
 
@@ -87,12 +87,7 @@ public sealed partial class ServerInstance
     Task<JobResult> RunJobAsync(string kind, Func<Job, Task<string>> work)
     {
         var job = new Job(kind);
-        lock (_historyLock)
-        {
-            if (_job is { } running)
-                throw new UserError(running.Kind == "restore" ? "A restore is running. Wait for it to finish." : "A backup is already running. Wait for it to finish.");
-            _job = job;
-        }
+        Claim(job);
         return Task.Run(async () =>
         {
             JobResult result;
@@ -109,6 +104,17 @@ public sealed partial class ServerInstance
         });
     }
 
+    /// <summary>One job at a time.</summary>
+    void Claim(Job job)
+    {
+        lock (_historyLock)
+        {
+            if (_job is { } running)
+                throw new UserError($"{(running.Kind switch { "restore" => "A restore is", "copy" => "A copy of this server is", _ => "A backup is" })} already running. Wait for it to finish.");
+            _job = job;
+        }
+    }
+
     static long Now() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
     async Task<string> BackupCoreAsync(Job job, string kind, string? label)
@@ -116,32 +122,12 @@ public sealed partial class ServerInstance
         using var held = Backups.Lock(_config.Folder);
         Refresh();
         var running = IsAlive();
-        var paused = false;
         var online = _players?.Online ?? 0;
         var clock = System.Diagnostics.Stopwatch.StartNew();
         try
         {
-            if (running)
-            {
-                if (State != ServerState.Running) throw new UserError("The server is starting or stopping. Try again when it is online.");
-                await EnsureRconAsync();
-                job.Next("Saving the world");
-                // While the files are copied, the server must not write half a save into them.
-                await SendAsync("save-off");
-                paused = true;
-                if (!(await SendAsync("save-all flush", SaveTimeout)).Contains(SavedReply))
-                    throw new UserError("The server did not confirm the save, so no backup was made.");
-                _savedUtc = DateTime.UtcNow;
-                await ExportPermissionsAsync(job);
-            }
-
-            var made = await Task.Run(() => Backups.Make(_config.Folder, _details.Level, kind, label, job, BackupRoot));
+            var made = await WithSavingPausedAsync(job, "no backup was made", () => Backups.Make(_config.Folder, _details.Level, kind, label, job, BackupRoot));
             Refresh(); // So Overview shows it as the last backup straight away.
-            if (paused)
-            {
-                paused = false;
-                await SendAsync("save-on");
-            }
 
             var where = kind == "archive" ? "archive\\" : "";
             Backups.WriteLog(BackupRoot, $"Backup OK: {where}{made.Name} ({made.Files} files, {made.Size / 1048576.0:0.0} MB, {clock.Elapsed.TotalSeconds:0}s, {(running ? $"server running, {online} online" : "server stopped")}, by Simple RCON)");
@@ -162,19 +148,54 @@ public sealed partial class ServerInstance
             Backups.WriteLog(BackupRoot, $"Backup FAILED: {e.Message}");
             throw;
         }
+    }
+
+    /// <summary>
+    /// Copies files while the server isn't writing to its worlds. A running server saves first and keeps
+    /// going, and its own saving is turned back on afterwards whatever happens.
+    /// </summary>
+    async Task<T> WithSavingPausedAsync<T>(Job job, string otherwise, Func<T> copy)
+    {
+        if (!IsAlive()) return await Task.Run(copy);
+        if (State != ServerState.Running) throw new UserError("The server is starting or stopping. Try again when it is online or offline.");
+        await EnsureRconAsync();
+        job.Next("Saving the world");
+        try
+        {
+            // While the files are copied, the server must not write half a save into them.
+            await SendAsync("save-off");
+            if (!(await SendAsync("save-all flush", SaveTimeout)).Contains(SavedReply))
+                throw new UserError($"The server did not confirm the save, so {otherwise}.");
+            _savedUtc = DateTime.UtcNow;
+            await ExportPermissionsAsync(job);
+            return await Task.Run(copy);
+        }
         finally
         {
-            if (paused)
-                try
-                {
-                    await EnsureRconAsync();
-                    await SendAsync("save-on");
-                }
-                catch (Exception e) when (e is UserError or IOException or TimeoutException or System.Net.Sockets.SocketException)
-                {
-                    Log.Add("error", "Saving could not be turned back on. Type save-on in the console now.");
-                }
+            try
+            {
+                await EnsureRconAsync();
+                await SendAsync("save-on");
+            }
+            catch (Exception e) when (e is UserError or IOException or TimeoutException or System.Net.Sockets.SocketException)
+            {
+                Log.Add("error", "Saving could not be turned back on. Type save-on in the console now.");
+            }
         }
+    }
+
+    /// <summary>Copies this server into an empty folder. It can't start or stop until that is done.</summary>
+    public async Task<CopyReport> CopyToAsync(string target, bool worlds, Job job, CancellationToken ct)
+    {
+        Claim(job);
+        try
+        {
+            using var held = Backups.Lock(_config.Folder);
+            Refresh();
+            Log.Add("command", "Copying this server to make a new one");
+            return await WithSavingPausedAsync(job, "nothing was copied", () => ServerCopy.Make(_config.Folder, target, _details.Level, worlds, job, ct));
+        }
+        finally { lock (_historyLock) _job = null; }
     }
 
     /// <summary>LuckPerms keeps its database locked while the server runs, so ask it for a copy it can read.</summary>
@@ -222,11 +243,18 @@ public sealed partial class ServerInstance
         return reply;
     }
 
-    /// <summary>Stopping or starting in the middle of a backup or restore would spoil it.</summary>
+    /// <summary>The panel has to stay in charge until saving is back on.</summary>
+    public void CheckRemovable()
+    {
+        if (_job is not null) throw new UserError("Wait for the backup, restore or copy to finish.");
+    }
+
+    /// <summary>Stopping or starting in the middle of a backup, restore or copy would spoil it.</summary>
     void CheckNoJob(bool starting)
     {
         if (_job is not { } job) return;
         if (job.Kind == "restore") throw new UserError("Wait for the restore to finish.");
+        if (job.Kind == "copy") throw new UserError("This server is being copied. Wait for that to finish, or the copy could be incomplete.");
         if (!starting) throw new UserError("Wait for the backup to finish. Stopping now could leave it incomplete.");
     }
 }

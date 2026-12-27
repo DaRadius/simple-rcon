@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http.Features;
+using SimpleRcon.Minecraft;
 using SimpleRcon.Servers;
 
 namespace SimpleRcon.Web;
@@ -33,6 +34,11 @@ public static class Api
                 _ => throw new UserError("The panel can't open that kind of window."),
             },
         });
+
+        api.MapGet("/new-server", (ServerManager m) => m.NewServerDefaults());
+        api.MapGet("/new-server/versions", (PaperDownloads p, CancellationToken ct) => p.VersionsAsync(ct));
+        api.MapPost("/new-server", (ServerManager m, NewServerRequest r) => { m.StartCreation(r); return Results.NoContent(); });
+        api.MapDelete("/new-server", (ServerManager m) => { m.CancelCreation(); return Results.NoContent(); });
 
         var servers = api.MapGroup("/servers");
         servers.MapGet("", (ServerManager m) => m.All.Select(s => s.Status()));
@@ -147,7 +153,7 @@ public static class Api
     }
 
     /// <summary>
-    /// One stream per open page: "status" for every server, and "log" for the one being looked at.
+    /// One stream per open page: "status" for every server, "creation" for one being made, and "log" for the one being looked at.
     /// If the connection drops, the browser reconnects and carries on from the last line it had.
     /// </summary>
     static async Task StreamAsync(ServerManager manager, HttpContext context, IHostApplicationLifetime life, string? id, JsonSerializerOptions json)
@@ -164,7 +170,7 @@ public static class Api
             && epoch == server.Log.Epoch && long.TryParse(last, out var seq))
             (seen, fresh) = (seq, false);
 
-        var previous = "";
+        var (previous, previousCreation) = ("", "");
         var lastWrite = Environment.TickCount64;
         try
         {
@@ -176,6 +182,12 @@ public static class Api
                 {
                     await context.Response.WriteAsync($"event: status\ndata: {status}\n\n", ct);
                     (previous, wrote) = (status, true);
+                }
+                var creation = JsonSerializer.Serialize(manager.CreationNow, json);
+                if (creation != previousCreation)
+                {
+                    await context.Response.WriteAsync($"event: creation\ndata: {creation}\n\n", ct);
+                    (previousCreation, wrote) = (creation, true);
                 }
                 if (server is not null && (fresh || server.Log.After(seen) is { Count: > 0 }))
                 {

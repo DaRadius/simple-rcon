@@ -4,7 +4,7 @@ using SimpleRcon.Minecraft;
 namespace SimpleRcon.Servers;
 
 /// <summary>All the servers, and the background loop that keeps their status up to date.</summary>
-public sealed class ServerManager(ServerStore store, ILogger<ServerManager> log) : BackgroundService
+public sealed partial class ServerManager(ServerStore store, PaperDownloads paper, ILogger<ServerManager> log) : BackgroundService
 {
     readonly ConcurrentDictionary<string, ServerInstance> _servers = new();
 
@@ -81,8 +81,7 @@ public sealed class ServerManager(ServerStore store, ILogger<ServerManager> log)
         folder = CheckFolder(folder);
         if (!new ServerFolder(folder).LooksLikeServer)
             throw new UserError("That folder has no server.properties and no server jar. Choose the folder that holds your server.");
-        var same = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        if (store.All.FirstOrDefault(s => s.Folder.Equals(folder, same)) is { } existing)
+        if (store.All.FirstOrDefault(s => s.Folder.Equals(folder, SamePath)) is { } existing)
             throw new UserError($"That folder is already in the panel as {existing.Name}.");
         var config = new ServerConfig { Id = NewId(), Name = CheckName(name, null), Folder = folder, MemoryMb = CheckMemory(memoryMb) };
         store.Save(config);
@@ -105,7 +104,7 @@ public sealed class ServerManager(ServerStore store, ILogger<ServerManager> log)
     /// <summary>Takes the server off the list. Its folder and the running server are left alone.</summary>
     public async Task RemoveAsync(string id)
     {
-        Get(id);
+        Get(id).CheckRemovable();
         store.Remove(id);
         if (_servers.TryRemove(id, out var server)) await server.CloseAsync();
     }
@@ -120,7 +119,8 @@ public sealed class ServerManager(ServerStore store, ILogger<ServerManager> log)
     {
         name = name.Trim();
         if (name.Length is 0 or > 40) throw new UserError("Give the server a name of up to 40 characters.");
-        if (store.All.Any(s => s.Id != id && s.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+        if (store.All.Any(s => s.Id != id && s.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            || _creation is { Result: null } making && making.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
             throw new UserError($"There is already a server called {name}.");
         return name;
     }
