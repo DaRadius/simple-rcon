@@ -48,6 +48,7 @@ builder.Logging.ClearProviders().AddSimpleConsole(o => { o.SingleLine = true; o.
 builder.WebHost.ConfigureKestrel(k => { k.ListenLocalhost(port); k.AddServerHeader = false; });
 builder.Services.ConfigureHttpJsonOptions(o => Api.ConfigureJson(o.SerializerOptions));
 builder.Services.AddSingleton(store);
+builder.Services.AddSingleton<SimpleRcon.Minecraft.PaperDownloads>();
 builder.Services.AddSingleton<ServerManager>();
 builder.Services.AddHostedService(s => s.GetRequiredService<ServerManager>());
 

@@ -20,7 +20,7 @@ public static class ServerProperties
         return result;
     }
 
-    /// <summary>Sets the given keys. The old file is kept next to it as .bak. Values must be plain ASCII.</summary>
+    /// <summary>Sets the given keys. The old file is kept next to it as .bak.</summary>
     public static void Write(string path, IReadOnlyDictionary<string, string> changes)
     {
         // Latin-1 maps every byte to one character and back, so lines we don't touch stay identical.
@@ -52,7 +52,9 @@ public static class ServerProperties
         return true;
     }
 
-    static string Escape(string value) => value.Replace("\\", "\\\\");
+    /// <summary>Anything beyond plain ASCII becomes \uXXXX, which every version of Java reads the same way.</summary>
+    static string Escape(string value) =>
+        string.Concat(value.Select(c => c == '\\' ? "\\\\" : c is < ' ' or > '~' ? $"\\u{(int)c:X4}" : c.ToString()));
 
     static string Unescape(string value)
     {
